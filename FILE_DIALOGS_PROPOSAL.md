@@ -4,7 +4,7 @@
 
 Historical snapshot: every file:line citation and app-usage claim in this proposal refers to `1b34eba`, not current main. Revalidate them at G0. Live PR states named below were checked on 29 December 2026.
 
-Scope: `craft-dialogs` is an existing crate, not a new one. This proposal covers native file and message dialogs only. It does not replace the shared `craft-ui-panels` dialog host, provide app-modal windows, or migrate VectorCraft palettes. The crate ownership and per-app effort matrices are in `NATIVE_DIALOGS_DISCUSSION.md` and `dialog-native-api-plan-v5.md`.
+Scope: `craft-dialogs` is an existing crate, not a new one. The changes proposed here concern its **file dialogs** (Open, Save, Folder — the import/export-style pickers). Message boxes stay in the crate's queue but are outside these changes; a message variant of `try_ask` would be a separate follow-up. This proposal does not replace the shared `craft-ui-panels` dialog host, provide app-modal windows, or migrate VectorCraft palettes. The crate ownership and per-app effort matrices are in `NATIVE_DIALOGS_DISCUSSION.md` and `dialog-native-api-plan-v5.md`.
 
 ## Problem
 
@@ -86,3 +86,7 @@ The canonical ownership and app-impact matrix gives the effort estimates. This s
 ## Historical update (posted as a comment on #760)
 
 macOS defaults: sheets for every document dialog (opt-out), File ▸ Open application-modal. Preferred: (2) a free panel made modal by the crate (input ignored on all windows, panel raised on click); (1) runModal started from the run loop, as in cadcraft#1534, only if it is proven safe under the resize test (#1527).
+
+## G0 revalidation note (29 December 2026)
+
+Revalidated against craft-libs local main `918b67eee2` (an ancestor of live upstream main `0848d3ab6079`, 885 commits ahead). The historical citations above refer to `1b34eba` as stated at the top; current line numbers at `918b67e`: `Dialogs::ask` at `lib.rs:386`, `ask_message` at `:396`, private `push` at `:400`, `show_pending` at `:411` — the `:255-261` / `:268-289` ranges quoted in Problem 2 now land on the `Answer` / `DialogAnswer` enums. Crate scope confirmed: file and message dialogs share one queue, one dialog at a time (`lib.rs:3`, `:11`); on macOS Open and Folder show as a free-standing panel while Save and message boxes show as a sheet (`lib.rs:17-18`). App-usage claims (MaterialCraft, TextureCraft, DesignCraft) are pending E12 revalidation.

@@ -1,391 +1,322 @@
-# Native dialog and window architecture on macOS
+# Native dialogs and palettes as native objects — evidence, decisions, and current state
 
-Discussion draft, 28 December 2026; ownership and app-impact matrices added 29 December 2026. Planning only: no implementation, branch push, PR change, or app-code deletion is authorized by this document.
+Companion to the high-level design document `dialog-native-api-plan-v5.md` (which carries the design, the behavioral requirements, and the likely-affected libraries and files). Scoped file-dialog proposal: `FILE_DIALOGS_PROPOSAL.md`. Maintainer contacts: `ARTCRAFT_MAINTAINER_CONTACTS.md`.
 
-Audience: maintainers of storytold `craft-libs`, `egui`, `winit`, and the Craft applications, plus maintainers of related SolidCraft and Serein hosts where their experience is useful.
+Status: design draft for maintainer review, 29 December 2026. No implementation, branch push, PR change, or app-code deletion is authorized. Evidence tags apply to individual claims: **PROVEN** (direct file:line evidence at the named revision), **PR-CLAIM** (capability claimed by an open PR, not merged), **REPORTED** (observation without a stable current-main citation), **PROPOSAL** (no implementation exists), **DECISION** (owner or maintainer choice with a default on no response). G0 revalidation is in progress; sections marked pending are being revalidated now.
 
-## Summary
+## Likely affected libraries and files
 
-The owner wants shared libraries to instantiate dialog windows as native macOS windows, with little or no platform-specific code in individual apps. [PROPOSAL] The current mix of in-app egui layers, separate egui viewports, AppKit sheets, system pickers, and app-specific AppKit code should become one surveyed, governed presentation model, not more per-app fixes.
+Identical to the high-level design document; reproduced here so this file can be read on its own. Current best estimate at craft-libs `918b67eee2` and egui `cabf4c840` (local mains; live upstream has moved on — see "Revisions inspected" below). G0 evidence items E1/E7/E9 confirm or correct this table.
 
-[PROVEN] The shared `craft-libs` `DialogHost::run` draws in-app layers (`crates/ui-panels/src/dialog/host.rs:849`, called from `crates/ui-shell/src/shell/app_shell/dialogs.rs:55-56` in the main checkout, read 28 December). [PROVEN] The same checkout has an opt-in `Dialog::viewport()` path (`crates/ui-panels/src/dialog/modal.rs:233-250`), but that citation does not by itself prove an AppKit panel, sheet, modality guarantee, or hide-on-deactivate policy.
-
-[PROVEN] Several applications still route most dialogs through in-app hosts: for example GridCraft (`crates/ui-egui/src/dialogs/show.rs:221`), PhotoCraft (`crates/ui-egui/src/control/dialogs.rs:3,111`), SoundCraft Preferences (`preferences.rs:860`), and TextureCraft Settings (`settings_window.rs:158`). [PR-CLAIM] Open PRs add native sheets, utility panels, system panels, and app-modal windows in individual apps and libraries; their live status was rechecked on 28 December, but their APIs and behavior still need the verification below.
-
-DR-1 through DR-9 below are the decisions needed now. DR-3, DR-4, and DR-6 belong to the owner; the rest to the named maintainer or joint owner. Each has a default for no response, so silence neither approves a design nor moves a gate. The table lists the primary gates; each DR section lists its secondary gates.
-
-The sequence is G0 evidence, G1 decisions, G2 spikes, then W1-W2 library primitives, the W3 pilot assessed at gate G3, then W4-W5 app migrations. Waves carry entry, exit, and rollback criteria only. [PROPOSAL] No delivery date is implied before G2 and G3.
-
-| Decision | Needed by | Decision owner |
+| Library / repository | Likely files | Likely change |
 |---|---|---|
-| DR-4 target macOS matrix | G0 | Owner |
-| DR-1 modality enforcement; DR-2 upstream policy; DR-3 palette cardinality; DR-5 accessibility; DR-6 InApp/web degradation; DR-7 escape hatch | G1 | Named maintainer, joint owner, or owner as specified below |
-| DR-8 docking-module extension; DR-9 residual hide logic | G2 | Named maintainer or joint owner |
+| craft-libs — `crates/ui-panels` | `src/dialog/mod.rs`, `src/dialog/host.rs`, `src/dialog/modal.rs`, `src/docking/` | Main presentation API: dialogs and palettes as native window objects; modality and lifecycle policy; backend selection; extension of the existing docking module for floating/dockable palettes (DR-8) |
+| craft-libs — `crates/ui-shell` | `src/shell/app_shell/dialogs.rs` | Per-window dialog routing; cross-window input policy; the app-modal gate |
+| craft-libs — `crates/window` | `src/color_panel.rs` plus new policy modules | Native window policy: parent/child, window level, collection behavior, sheet support, traffic-light policy for dialog panes, system-panel sessions |
+| craft-libs — `crates/appkit` | `src/lib.rs` | Safe wrappers for the AppKit calls that need `unsafe` (sheets, panels, levels, hide-on-deactivate, traffic lights) |
+| craft-libs — `crates/color-ui` | `src/ui/picker/system_panel.rs` | Adopt the shared presentation policy; keep the existing system color-panel session (no re-wrap) |
+| craft-libs — `crates/ui-patterns` | `src/patterns/preferences/window.rs` | Preferences and form dialogs adopt the new presentation API and defaults |
+| craft-libs — `crates/dialogs` | `src/lib.rs`, `src/native.rs`, `src/macos.rs` | File-dialog sheet opt-in and refuse-while-busy (`FILE_DIALOGS_PROPOSAL.md`); message boxes unchanged |
+| craft-libs — `crates/host` | `src/files.rs` | Only if picker policy must cross the `Files` service contract |
+| egui (storytold fork) | input state (`FrameInput`), viewport builder | Only the primitives proven necessary: cross-viewport input gating, focus, accessibility |
+| winit (storytold fork) | macOS platform backend, window attributes | Only the primitives proven necessary: panel/utility windows, parent, level, collection behavior |
+| Applications | existing dialog call sites only | Policy adoption at call sites; no platform-specific code in apps |
 
-## How to read and answer this draft
+## Behavioral requirements
 
-Status tags apply to individual claims, not whole sections:
+Identical to the high-level design document (its section 3); reproduced here so the sections shared by both files stay in sync.
 
-- **PROVEN**: direct file:line evidence from the named checkout. Line numbers must be revalidated against current main at G0.
-- **PR-CLAIM**: a capability claimed by an open PR. It is not merged or generally available. The table gives the verification method and fallback.
-- **REPORTED**: an owner/maintainer statement or an observation without a stable current-main citation. It must become PROVEN or be corrected at G0.
-- **PROPOSAL**: no implementation exists yet. The named ADR, gate, or spike must validate it.
-- **DECISION**: an owner or maintainer choice, with the gate that needs it.
+- **R1 Native objects.** Dialogs and palettes are native window objects, not content drawn and overlaid inside the main window. [PROPOSAL]
+- **R2 Modal stays on top.** A modal dialog remains above the application's windows; clicking a main window brings the modal forward again immediately rather than sending it to the background. [PROPOSAL; PR-CLAIM craft-libs#6032 implements "a press on a blocked window beeps, the modal stays in front"]
+- **R3 Traffic lights.** Dialog and utility-panel windows disable the green (zoom/full-screen) and yellow (minimize) traffic lights; the red close button remains. [PROPOSAL; PR-CLAIM app PRs such as anicraft#972 report disabled minimize/zoom buttons verified through macOS Accessibility]
+- **R4 Palettes float and hide.** Command palettes float above document windows and disappear when the application is not frontmost. The scope question is ANSWERED by the owner (29 Dec 2026): dialogs and palettes live in their own layer of windows atop the main windows (above all of them), and a non-modal palette attached to a specific main window disappears when switching to a different main window. Command-palette cardinality (app-singleton vs per-window) remains open under DR-3. [DECISION — owner message 29 Dec 2026]
+- **R5 Shared platform code.** Platform-specific code lives in shared libraries; applications adopt presentation policy at existing call sites, with minimal, if any, app modification. [PROPOSAL]
+- **R6 Wasm/web default.** The web (Wasm) target keeps the current window-in-window behavior unchanged; it remains the default path wherever no platform-specific path exists. [PROPOSAL — owner message, 29 Dec 2026]
+- **R7 Portable design.** The architecture must allow Windows and Linux backends to be added later without redesign; the owner will not implement those platforms personally (no dedicated hardware; virtual machines are a possibility). [PROPOSAL — owner message, 29 Dec 2026]
+- **R8 Hide-on-deactivate policy.** All dialogs and palettes — EXCEPT open/save dialogs and preferences — disappear when the application is no longer frontmost; open/save and preferences remain visible. [DECISION — owner message 29 Dec 2026]
 
-Before G0 completes, many current-state claims will be PR-CLAIM or REPORTED. That mix says nothing about progress either way; G0 exists to replace pending citations with direct evidence.
+## Title-bar policy
 
-Answer each DR independently with **accept**, **modify**, or **reject**, with reasons and evidence, and correct any PR-CLAIM or REPORTED row. Maintainers hold facts this draft still lacks on event-loop ownership, per-viewport input routing, PR compile status, VectorCraft palette internals, command-palette activation, and AccessKit trees.
+Owner rules (29 December 2026), with definitions by reference to the owner's complete builds: a **small title bar** is the utility-panel title bar (roughly half height) as on the Paragraph settings panel in the owner's WordCraft complete build; a **normal title bar** is the standard window title bar as on Preferences in the owner's fixed complete DeckCraft build. **Any dockable palette has the small title bar unless expressly stated otherwise** — the owner confirmed on 29 Dec 2026 that this includes VectorCraft's dockable palettes, and expressly excepted document windows: VectorCraft's document windows have the normal title bar even when dockable. Open/save/import/export dialogs and preferences/settings windows have the normal title bar. Small (utility) title bars carry the red close button only in practice; R3 disables green and yellow on dialog panes. The policy applies to OS-window-hosted presentations: in-layer docked groups keep their egui-drawn group headers, and sheets and popups have no title bar of their own.
 
-## Owner requirements
+Classification of dialog classes (coordinator decision on the basis of these rules and common macOS application behaviour; items marked * need owner confirmation):
 
-Items 1-5 are owner-stated requirements; tags mark only the claims embedded in them.
+| Dialog class | Title bar | Basis |
+|---|---|---|
+| Dockable/floating palettes (inspectors, tool panels, utility panels: Paragraph, Borders and Shading, Page Setup, Footnote and Endnote, Layers, Properties; VectorCraft dockable panels) | Small | Owner rule + owner confirmation for VectorCraft, 29 Dec 2026 |
+| Document windows (including VectorCraft's floating/dockable document windows) | Normal | Owner rule 29 Dec 2026: express exception — document windows keep the normal title bar even when dockable |
+| Command palette (quick-open/search) | None — frameless palette-level window * | Coordinator decision: common macOS behaviour (Spotlight, Xcode Open Quickly) |
+| Open/Save/Import/Export/Folder as free panels | Normal | Owner rule; macOS convention for NSOpenPanel/NSSavePanel |
+| File dialogs and message boxes as sheets | None — sheets attach to the parent window | Presentation fact (craft-dialogs `lib.rs:17-18`: Save and message boxes show as sheets on macOS) |
+| Preferences/Settings windows | Normal | Owner rule; anchor: DeckCraft complete Preferences |
+| Settings-class app-modal dialog windows (AniCraft Settings #972, Document Settings #973, FilmCraft Preferences #6182) | Normal | Settings class; AniCraft#972/#973 already use a standard title bar [PR-CLAIM] |
+| Utility-class tool windows (Find/Replace, operation windows such as Bounce Mix) | Small * | Coordinator decision: common macOS utility-window behaviour; check against WordCraft#6864 / SoundCraft#2345 implementations |
+| System pickers (file/font/color panels) | OS-owned | Not our choice; do not re-wrap working pickers |
 
-1. Dialogs should be native on macOS, with platform-specific code in shared libraries rather than duplicated in apps. This is the owner's goal, not a claim that current libraries already provide it.
-2. The survey must inventory the APIs in the implementing libraries and identify where native windows should be instantiated.
-3. Every instance must be partitioned into local modal (one main/document window), global or application modal (the whole app), and non-modal (can go to background), with owner/parent and host recorded.
-4. Command palettes should float above document windows and disappear when the app is not frontmost. [DECISION] Reading "above document windows" as above all document windows is an interpretation pending DR-3 and explicit owner confirmation.
-5. [REPORTED] The owner reports that VectorCraft supports draggable palettes that can be created and docked to one or more main windows. [PROVEN] `craft-ui-panels` already has floating and native dock-window code at `918b67e` (`crates/ui-panels/src/lib.rs:29`, `docking/floating.rs:1-7`, `docking/native.rs:1-10`). [PROPOSAL] Assess extending that module to cover VectorCraft using E3/E9/S2; its creation, drag, dock, state, persistence, and accessibility facts are not assumed.
+### VectorCraft assessment (E3 evidence, 29 Dec 2026)
 
-## Implementation ownership and app impact
+VectorCraft's dockable palettes are its dockable panels (E3, PROVEN at local main `a3b022d2ba`), so they take the small title bar when hosted as native OS windows. Cases that need a different implementation or an explicit decision:
 
-[PROVEN] `craft-dialogs` is an existing crate at `crates/dialogs`, not a new crate. It owns native file and message dialogs, not the general egui dialog host. For the craft-libs rows below, the existing-boundary column was checked at `918b67eee28a388bcb6d4bfaade5a707a50e3c79` on 29 December 2026. [PROPOSAL] The work allocation and effort labels are planning estimates, not implemented changes or measured diffs. The egui/winit rows state their existing roles only; new API allocation remains subject to DR-1, DR-2, E1, E7, and E8.
+1. **Native floats today are not panels.** They are `WindowSpec::tool()` windows — `WindowLevel::Palette`, owned, no taskbar entry, their own egui-drawn title row, and NO caption buttons (craft-libs `ui-contract/src/runtime/windows/spec.rs:180-192`, PROVEN at `918b67e`). A small OS title bar means moving native floats onto the NSPanel utility path (winit#42 `with_panel`, egui#55 `ViewportBuilder::with_panel`, craft-libs#2947 `builder.with_panel` — all PR-CLAIM, currently reachable only via personal-fork pins, a DR-2 fact).
+2. **Double title bar risk.** Current floats draw their own egui title row; adding an OS utility title bar requires choosing one. Recommendation: OS title bar on native floats, egui header retained only for in-layer floats. Needs an owner/maintainer decision.
+3. **A close button appears.** Current floats have no caption buttons; a small title bar brings a red close button (R3 keeps red, disables green/yellow). Whether palettes should be closable from the title bar is a behavior change to confirm.
+4. **Hide-on-deactivate and per-window attachment are not automatic.** egui#55 claims panels are "hidden while app inactive" [PR-CLAIM — S4 must verify on each DR-4 target]; the R4 per-window attachment rule (a palette attached to main window A disappears when switching to main window B) is not OS behavior and needs explicit logic. E9 found no hide-on-deactivate handling anywhere in craft-libs today.
+5. **Popups, flyouts, and in-layer groups are unaffected.** Popups are palette-level frameless transparent windows (`spec.rs:190-192`) and keep no title bar; in-layer docked groups keep egui group headers. **Document windows are the owner's express exception (29 Dec 2026): normal title bar even when dockable** — VectorCraft's floating document windows (E3: session-only, draw only the canvas, `doc_windows.rs:1-13`) keep normal chrome.
+
+Items 2 and 3 need an owner decision; item 1 is the implementation path; items 4-5 are facts and gaps for S4 and W5 planning.
+
+## Revisions inspected
+
+[REPORTED] Checked 29 December 2026, ~13:20 local (UTC+1), via `git ls-remote` and `gh api`; no fetches were performed. Consequence for all citations in these documents: "current main" claims from the 28-29 December drafts refer to the local checkouts named inline, several of which are behind live upstream main or sit on non-main branches. G0 revalidates each load-bearing citation against live upstream.
+
+| Repository | Local checkout (branch @ HEAD) | Live upstream main/master | State |
+|---|---|---|---|
+| craft-libs | main @ `918b67eee2` | `0848d3ab6079` (29 Dec 12:15Z) | local behind |
+| egui | main @ `cabf4c840` | `cabf4c84004c` | current |
+| winit (storytold fork) | `winit-storytold` on branch `with-panel` @ `fc45fecf` (PR work) | master `0af111e595f0` | checkout is a PR branch, not master |
+| vectorcraft | main @ `a3b022d2ba` | `2803a37baf0b` (29 Dec 12:14Z) | local behind |
+| anicraft | main @ `b85d1262` | `14d642992169` | local behind |
+| gridcraft | main @ `62c85829` | `2811faa27d97` | local behind |
+| wordcraft | branch `wordcraft-menu-shortcuts` @ `60c041909` | `4967264abf55` | checkout not on main |
+| deckcraft | main @ `875e0899` | `28d8cb941f6c` | local behind |
+| texturecraft | main @ `74f6d770` | `d81788b0e8e4` | local behind |
+| photocraft | main @ `35f37c055a` | `3e2f6029a5ee` | local behind |
+| soundcraft | main @ `ba9fd5442` | `56fa2da95e56` | local behind |
+| filmcraft | branch `test-pr-2075-on-0.18.0` @ `9553d8ea8` | `df6f86f4bbce` | checkout not on main |
+| pdfcraft | branch `edit-panel-one-header` @ `949704342` | `85ddb909dafa` | checkout not on main |
+| craft-launcher | main @ `745bd19c` | `753409464e8c` | local behind |
+| materialcraft | main @ `4698d191` | `38804af5d602` | local behind |
+| designcraft | main @ `62dcd9602` | `a7202d5b8dcb` | local behind |
+| solidcraft | main @ `29b5853549` | `3917e97d8ae5` | local behind |
+
+Local test machine (pre-fill for E5/DR-4, owner to confirm targets): macOS 27.4 (build 26D5036l), Apple M3, two displays (built-in 6016x3384 plus external 2880x1864 Retina, so multi-monitor is testable locally), region `en_DE` (decimal comma — known cause of local-only number-format test failures).
+
+## Live PR census and supersession classification (E2, partial)
+
+[REPORTED] `gh search prs --author mocenigo --owner storytold --state open --limit 200`, 29 December 2026 ~13:20 local: **61 open storytold PRs** (the 28 December drafts said 62; the delta is soundcraft#1959, MERGED 2026-12-29T05:28:54Z — correction to the earlier census), plus tangency-labs/solidcraft#32728 (open, still draft) and ViceVerse-cz/Serein#1228 (open). Heads and mergeability below are live gh observations, not code evidence; compile status is collected under E7 (no local builds are run — another session holds the build slot). House rule: CONFLICTING PRs are left until a reviewer, maintainer, or the owner asks for an update.
+
+| PR | Head (12 chars) | Mergeable | PR | Head (12 chars) | Mergeable |
+|---|---|---|---|---|---|
+| craft-libs#2658 | `911fc37b5467` | UNKNOWN | craft-libs#4183 | `5e5dae9133f9` | UNKNOWN |
+| craft-libs#2947 | `b5e8092fa435` | UNKNOWN | egui#55 | `183ea9469adb` | MERGEABLE |
+| craft-libs#3186 | `0d845a8c5a88` | UNKNOWN | egui#67 | `f74ec5058e71` | MERGEABLE |
+| craft-libs#4447 | `d3aae39d28ad` | UNKNOWN | egui#116 | `42581d7360f8` | MERGEABLE |
+| craft-libs#5805 | `9571f8101e20` | UNKNOWN | winit#42 | `01953048495a` | MERGEABLE |
+| craft-libs#6032 | `6373b1dc5f0d` | UNKNOWN | winit#50 | `c50b4f4a3115` | MERGEABLE |
+| craft-libs#4096 | `14a3005e83f0` | UNKNOWN | wordcraft#6864 | `7dd6148e72c8` | CONFLICTING |
+| craft-libs#4097 | `b785ca1aa918` | UNKNOWN | wordcraft#6865 | `9e5261f9f7ed` | CONFLICTING |
+| craft-libs#4528 | `13b0f6a3985d` | UNKNOWN | wordcraft#7087 | `57bb1cb295d2` | CONFLICTING |
+| texturecraft#910 | `33f341c2dc7b` | MERGEABLE | wordcraft#7369 | `272250073633` | CONFLICTING |
+| texturecraft#929 | `d334f3d7e699` | MERGEABLE | wordcraft#7659 | `31e6b2d8db6c` | CONFLICTING |
+| texturecraft#1172 | `d1ad97d72538` | MERGEABLE | gridcraft#4392 | `a6b8c14afc87` | CONFLICTING |
+| gridcraft#4393 | `1f39d671c475` | CONFLICTING | gridcraft#4394 | `3e97176366a8` | CONFLICTING |
+| gridcraft#2908 (other author) | `85602765bf65` | MERGEABLE | pdfcraft#8852 | `547dcd0945c6` | UNKNOWN |
+| pdfcraft#10678 | `a74cf2ec6b5b` | UNKNOWN | soundcraft#1449 | `409b7f19b934` | CONFLICTING |
+| soundcraft#2345 | `7dbc9492af66` | CONFLICTING | deckcraft#2190 | `57548c32745e` | MERGEABLE |
+| deckcraft#2207 | `a67fa9419319` | MERGEABLE | filmcraft#6182 | `03f077c3a668` | MERGEABLE |
+| anicraft#972 | `39d1f6ac6e03` | UNKNOWN | anicraft#973 | `5ad3ae0f7834` | UNKNOWN |
+
+### Which app-side PRs the shared library work could supersede
+
+Requested by the owner 29 December 2026. Classification is from live PR titles/bodies (gh observations, 29 Dec); final classification must be confirmed against diffs under E7. **Supersession is a G2/G3 decision, not automatic**: app PRs remain valid fallbacks until the shared API passes spikes S1/S3, no PR closure is authorized by these documents, and no app-side code is deleted before G3 plus that instance's green parity row and E11 QA.
+
+**Group A — app-side presentation/hosting PRs that the shared library presentation layer (W2) could supersede:**
+
+- AniCraft #972, #973 — Settings / Document Settings in native modal windows → craft-libs #6032 / #2947 class.
+- DeckCraft #2190 — one native window per presentation (window-model part depends on craft-libs #5805); #2207 — system font panel and color picker switch (note: #2207 also carries ribbon *content* changes — spacing, offset, caps — which are NOT superseded; mixed PR).
+- FilmCraft #6182 — Preferences as an app-modal window → craft-libs #6032.
+- GridCraft #4392 (Open panel as its own window), #4393 (Save Changes sheet), #4394 (system font panel) → craft-dialogs sheet policy / craft-libs #4447 / #2658/#2947 / shared font-panel policy; other-author gridcraft#2908 (file pickers as sheets) is the same class.
+- PDFCraft #8852 (Save Changes sheet), #10678 (Preferences in a native modal window) → #4447 / #6032.
+- SoundCraft #1449 (file dialogs as sheets; also carries a resize-crash fix — verify under E7 what remains needed once sheets come from the shared crate), #2345 (dialogs in windows of their own with app-modal blocking; its `FrameInput::app_modal` claim VERIFIED under E8: the field exists on craft-libs main at `crates/ui-contract/src/runtime/frame.rs:40`, and the blocking is implemented in craft-libs' runtime input pipeline, not in egui) → #2658/#2947/#6032.
+- TextureCraft #910 (Settings in a modal OS window), #929 (New Project sheet), #1172 (Unsaved Changes sheet) → #6032 / #4447 / craft-dialogs policy.
+- WordCraft #6864 (Save Changes sheet + Find/Replace window), #6865 (system font panel and color picker), #7087 (Paragraph utility panel), #7369 (Borders and Shading, Page Setup, Footnote/Endnote utility panels), #7659 (More Colors… system Colors panel; its body states it turns on craft-libs#3186's `use_system_color_panel`) → #4447 / #2947 / #3186 / shared font-panel policy.
+
+**Group B — the library PRs that provide the superseding capability (not superseded themselves):** craft-libs #2658, #2947, #3186, #4447, #6032, plus #5805 (document windows as peers, window model). egui #55 and winit #42 provide the panel primitive. egui #67/#116 and winit #50 are live-resize rendering fixes — a different concern, not dialog presentation.
+
+**Group C — dialog/palette-adjacent PRs that deal with content or chrome, NOT superseded** (kept separate per the owner's request): WordCraft #6866 (mini toolbar fade — behavior of a floating toolbar), #6885 (Compare/Combine menu folder), #6996/#6998 (ribbon visibility behavior); GridCraft #4395 (title-bar chrome), #4396 (Window menu content), #4478 (per-window ribbon), #4922 (status bar drag); TextureCraft #915 (menu-label i18n), #928/#931 (chrome tests); DeckCraft #2171 (menu bar), #2894 (tile content), and the ribbon part of #2207; AniCraft #684 (menu bar), #767 (status bar drag); craft-launcher #1633/#1634/#1691/#1733 (CLI identity and chrome); PDFCraft #10679 (moving document tabs between windows — document management, interacts with #5805 but is not dialog hosting). Pure content PRs (for example, changes to the contents of a preferences pane) stay valid and are re-hosted onto the new presentation API, not superseded.
+
+## Current-state host census
+
+Condensed from the 28-29 December drafts; citations name their revision. Rows not yet revalidated are marked pending G0. Verified during this G0 pass: the craft-dialogs row.
+
+Shared libraries:
+
+- **craft-dialogs scope — PROVEN at craft-libs `918b67eee2`** (verified 29 Dec): `crates/dialogs/src/lib.rs:3` ("file and message dialogs that never block the event loop"); `:11` (`Dialogs::ask` and `Dialogs::ask_message` queue into one request queue, one dialog at a time); `:17-18` (on macOS Open and Folder show as a free-standing panel, Save and message boxes show as a sheet on the parent window); `ask` at `:386`, `ask_message` at `:396`; `Answer::Message` carries message-box results. Consequence: the crate owns file AND message dialogs; the scoped proposal's changes (sheet opt-in, `try_ask`) are file-dialog-centric — see `FILE_DIALOGS_PROPOSAL.md`.
+- Shared `DialogHost::run` draws in-app layers — PROVEN at `918b67eee2` per the 28 Dec draft (`crates/ui-panels/src/dialog/host.rs:849`, called from `crates/ui-shell/src/shell/app_shell/dialogs.rs:55-56`); line-level revalidation pending G0 (E1).
+- `Dialog::viewport()` opt-in separate-viewport path — PROVEN at `918b67eee2` per the 28 Dec draft (`crates/ui-panels/src/dialog/modal.rs:233-250`); what host class that viewport is (normal window vs panel) and its modality remain open (E7/E9).
+- Existing `docking` module — PROVEN at `918b67eee2` (`crates/ui-panels/src/lib.rs:29`, `docking/floating.rs:1-7`, `docking/native.rs:1-10`); coverage and gaps pending E9.
+- System color panel session and picker adapter — PROVEN at `918b67eee2` (`crates/window/src/color_panel.rs:1-143`, `crates/color-ui/src/ui/picker/system_panel.rs:3-47`); app-side switches remain PR-CLAIM (craft-libs#3186).
+- Native file pickers via `craft-dialogs` — PROVEN (`crates/host/src/files.rs`, `crates/dialogs/src/native.rs`, `crates/dialogs/src/macos.rs` at the read revision); per-app sheet parentage remains per-instance survey rows.
+
+Applications (host class per the 28-29 Dec drafts; revalidation pending unless noted):
+
+- AniCraft — own in-app `egui::Window` helper (`src/windows.rs:26-27`); Ctrl+K command palette and F1 shortcut sheet listed at `src/dialogs.rs:2` (E4 pending).
+- craft-launcher — in-app Settings `egui::Modal` (`crates/ui-egui/src/settings_dialog.rs:1-2`, `sheet.rs:22-23`).
+- DeckCraft — shared `DialogHost` via `WindowDialogs` (`crates/ui-egui/src/dialogs.rs:4-7,301`); Preferences a separate viewport on macOS (`dialogs/preferences.rs:463-471`); current file-dialog path pending E12.
+- GridCraft — own in-app host (`crates/ui-egui/src/dialogs/show.rs:221`, `ref_edit.rs:177`); Open/Font paths pending E12.
+- PhotoCraft — framework `DialogHost` (`crates/ui-egui/src/control/dialogs.rs:3,111`); macOS system color picker explicitly not implemented on main (`dialogs/system_color_picker.rs:1-9`); individual bodies pending E12.
+- SoundCraft — in-app Preferences (`preferences.rs:860`); plugin hosts out of scope (`app.rs:495`).
+- TextureCraft — Settings `.embedded()` (`settings_window.rs:158`); framework `DialogHost` (`crates/ui-egui/src/lib.rs:545`).
+- VectorCraft — registries: `crates/ui-egui/src/dialogs.rs:1` MATCH (module registry, ≥110 `pub mod` + 32 `pub use`); `crates/ui-dialogs/src/host.rs:1,12` MATCH but `:94-95` MISMATCH (`drain()` internals; the ui-dialogs registry is `lib.rs`, ≥143 `pub mod`). Preferences: `prefs_dialog.rs:488-509` MISMATCH in detail — app-local `PrefsWindow` constructed at `:493`; the framework `PreferencesWindow` is constructed at `:554` and shown in the main-window pass (`app.rs:1232`) at `a3b022d2ba`. Palette facts PROVEN under E3 (see G0 status and the title-bar policy's VectorCraft assessment).
+- WordCraft — own `StackDialog` layers and native files at detached upstream `9c2d5b45` per the 28 Dec draft (NOT current main; local checkout is on `wordcraft-menu-shortcuts`); revalidation pending.
+- SolidCraft — `Panel::window`/`Container` path (`crates/ui-egui/src/params_dialog.rs:613-644`, `crates/ui-kit/src/container.rs:443,1222-1223`); exact body pending E12.
+- FilmCraft / PDFCraft — no pure current-main citations yet (E10 pending; local checkouts are on non-main branches, see the revisions table; upstream main SHAs recorded there for GitHub-API reads).
+- MaterialCraft / DesignCraft — craft-dialogs use and local busy/stale-answer logic per the scoped proposal at old `1b34eba`; current-main equivalents pending E12.
+- Serein — complete-build shared modal chrome only; current main not read.
+- EffectCraft / FieldCraft / DataCraft / PCBCraft — evidence gaps; survey before estimating.
+- ArtCraft / ArtCraft-X — Tauri/webview; separate track, DR-6 policy only.
+
+## Decisions DR-1 through DR-9
+
+The decisions table below is canonical and identical to the high-level design document's section 8. DR-3, DR-4, and DR-6 belong to the owner. Silence is not approval: each decision has a default on no response. Full text per decision follows the table.
+
+| DR | Decision owner | Proposal recommendation | Default on no response | Needed by |
+|---|---|---|---|---|
+| DR-1 modality enforcement | craft-libs/egui/winit maintainers jointly with owner | Hybrid: native sheet for document-modal plus cross-viewport gate for app-modal, subject to S1 | G1 does not close and no library modality PR proceeds; existing app behavior remains unchanged | G1 |
+| DR-2 upstream policy | egui/winit/craft-libs maintainers, owner for fork exception | Upstream-first; time-boxed shim with owner, review/expiry, upstream-or-discard | W1 is blocked; no new fork divergence is created | G1/W1 |
+| DR-3 palette cardinality/scope | OWNER with maintainer advice | Per-role hybrid: app-singleton command palette and per-document document tools; scope question ANSWERED by owner 29 Dec 2026 (own layer atop all main windows, per-window attachment — R4); cardinality still open | Palette ADR and pilot are blocked; existing palette behavior remains unchanged | G1/palette pilot |
+| DR-4 target macOS matrix | OWNER | Owner supplies versions, Spaces, Stage Manager, full-screen, multi-monitor, and app-modal scope | G0 cannot exit (E5 missing) and S4 has no target matrix to test against | G0 |
+| DR-5 accessibility | Maintainers jointly with owner | Hard requirement: AX tree, control API, and VoiceOver pilot QA for every presentation | G1 does not close, no app-side implementation is deleted, and G3 cannot sign off | G1/G3 |
+| DR-6 web/Wasm behavior | OWNER | Answered by the owner's 29 Dec message (R6): web keeps the current window-in-window behavior as the default path; no app-modal guarantee is claimed there | No app-modal guarantee is claimed on web and the modality ADR remains open; the native macOS pilot does not decide policy | G1 |
+| DR-7 escape hatch | craft-libs maintainers with app maintainers/owner for exceptions | Declared feature-gated module with path, approvers, expiry/review, survey row, justification, removal plan | G1 does not close for W2, no new escape hatches are sanctioned, existing app-specific code is frozen against additions, and W4 is blocked | G1/W2/W4 |
+| DR-8 docking-module extension vs new crate | craft-libs/VectorCraft maintainers with owner consulted | Extend the existing `ui-panels/src/docking/` module if E3/E9/S2 shows it fits VectorCraft; otherwise a new crate; app-copy deprecation only after W5 with signoff/owner consultation | W2 palette work and W5 migration are blocked; app implementations remain untouched | G2/W2 |
+| DR-9 residual hide logic | Maintainers jointly with owner | Empirical baseline first; explicit logic only for confirmed H1-H3 residuals | No explicit hide logic is added beyond the empirically tested baseline, and the palette pilot cannot claim hide-on-deactivate parity | G2/S4 |
+
+- **DR-1 modality enforcement** (craft-libs/egui/winit maintainers jointly with owner; G1). Options: A hybrid (native sheets for document-modal + cross-viewport gate for app-modal), B event-loop only, C native session/disabled parent. Recommendation: A, subject to spike S1. An egui layer inside one viewport is not proposed as an app-modal enforcement mechanism.
+- **DR-2 upstream policy** (egui/winit/craft-libs maintainers, owner for fork exception; G1/W1). Upstream-first; any shim is time-boxed with owner, expiry/review, upstream-or-discard. Upstream acceptance is an open question (H5), not an expectation.
+- **DR-3 palette cardinality/scope** (OWNER; G1 and before the palette pilot). Options: app-singleton level-based command palette above all documents; per-document child-based tool palettes; per-role hybrid. Recommendation: per-role hybrid. **Owner question:** does "float above document windows" (R4) mean above ALL document windows or only above its own document's windows? A conflict with the plain reading of requirement 4 returns to the owner; maintainers do not settle it. Default on no response: palette ADR and pilot blocked; existing behavior unchanged.
+- **DR-4 target macOS matrix** (OWNER; needed at G0 — this is the earliest owner decision). **Owner question:** which macOS versions, and which environments must be supported — Spaces, Stage Manager, full-screen tiling, multi-monitor — and what app-modal scope is expected for menus, keyboard shortcuts, Cmd-Tab, and Apple Events? Local machine pre-fill is recorded in "Revisions inspected" above (macOS 27.4, two displays, en_DE). Default on no response: G0 cannot exit (E5 missing) and S4 has no target matrix.
+- **DR-5 accessibility** (maintainers jointly with owner; G1/G3). Recommendation: hard requirement — AX tree, control API, and VoiceOver pilot QA for every presentation; a native window hosting egui content is not automatically accessible. Default: G1 does not close, no app-side deletion, G3 cannot sign off.
+- **DR-6 web/Wasm behavior** (OWNER; G1). **Answered by the owner's 29 December message (R6):** the web target keeps the current window-in-window behavior as the default path wherever no platform-specific path exists; no app-modal guarantee is claimed there. Recorded here so the decision trail is explicit; the owner may still amend. Default on no response remains: no app-modal guarantee claimed on web; the modality ADR stays open.
+- **DR-7 escape hatch** (craft-libs maintainers with app maintainers/owner for exceptions; G1/W2/W4). One declared, feature-gated module per exceptional app: exact path, named approvers, expiry/review date, mandatory survey row, justification, removal plan. Silent per-app AppKit conditionals are not an approved migration path.
+- **DR-8 docking-module extension vs new crate** (craft-libs/VectorCraft maintainers, owner consulted; G2/W2). Extend the existing `craft-ui-panels` `docking` module if E3/E9/S2 shows it fits VectorCraft; otherwise a new crate. Existing docking code does not prove VectorCraft parity, state survival, modality, hide-on-deactivate, or accessibility. App-copy deprecation only after W5 with maintainer signoff and owner consultation.
+- **DR-9 residual hide logic** (maintainers jointly with owner; G2/S4). Empirical baseline first (spike S4 tests H1-H3 on each DR-4 target); explicit logic only for confirmed residuals. Default: no explicit hide logic beyond the tested baseline; the palette pilot cannot claim hide-on-deactivate parity.
+
+## G0 evidence status
+
+The canonical E1-E12 table is Appendix A.4 (identical to the high-level design document). Status at 29 December 2026, ~14:00 local:
+
+- Done this pass: revisions inspected (table above); live PR census with heads/mergeability (E2 partial — compile status pending E7); craft-dialogs scope verified PROVEN; supersession classification (above); craft-libs core evidence (E1 event-flow map, E6 AccessKit, E9 docking coverage, citation revalidation — local main is an ancestor of upstream `0848d3ab`, 885 commits behind; two stale citations corrected); library-PR evidence (E7 PR APIs, E8 egui input routing, egui-side E6); VectorCraft palette evidence (E3 — key facts below).
+- Key verified facts: all viewports share ONE egui Context (per-window `egui_winit::State`, per-viewport `RawInput`); a cross-viewport app-modal gate EXISTS on craft-libs main — `FrameInput::app_modal` (`crates/ui-contract/src/runtime/frame.rs:40`) with `drop_under_modal` blocking in the runtime input pipeline — so spike S1 verifies completeness (menus, shortcuts, Cmd-Tab, sheets, focus return), not existence; egui itself has no input-blocking mechanism (its `Modal` is intra-viewport only) and no `FrameInput` type (its input struct is `RawInput`); craft-libs#4447 (`begin_sheet`/`end_sheet`) is the only dialog PR with real CI checks (64 pass / 0 fail); craft-libs#2947 and egui#55 re-pin dependencies to personal forks (mocenigo/egui-mine @ `bf84f09ce`, mocenigo/winit-mine @ `fc45fecf`) — a DR-2 divergence fact; egui#55's `with_panel` documents NSPanel behavior "hidden while app inactive", directly relevant to R4/P1; on local egui main, eframe wires the OS-level AccessKit adapter only for the root viewport (the pinned storytold fork rev `3825167f` adds per-window adapters, patch E41).
+- E3 VectorCraft facts (PROVEN at local main `a3b022d2ba`; upstream `2803a37baf0b` not fetched): VectorCraft's palettes are its dockable PANELS (the command palette is `crates/ui-egui/src/palette.rs`, a search index — E4 input); it ALREADY consumes the craft-libs docking module (`panel_docking.rs:14-42` imports `craft::behavior::dock`, `craft::ui::docking`, `craft::ui::patterns::dock::DockArea`; pinned rev `20fd4642` has identical files) — DR-8 is effectively extend-the-already-used-module vs app-side code. Native floats are `WindowSpec::tool()`: `WindowLevel::Palette`, no taskbar entry, owned, own egui title row, NO caption buttons, monitor-aware placement restore (craft-libs `spec.rs:180-192`; `panel_docking.rs:596-619`) — see the title-bar policy's VectorCraft assessment. Persistence: `UiState.dock_workspace` (serde "dock") + `float_rects` in `config.toml`, named workspaces as dated files; panels are app-level (read the active document), no per-document palette state; floating document windows are session-only and draw only the canvas, not the panel dock. Accessibility: `apps/vectorcraft/Cargo.toml:21-23` desktop default features include `accessibility = ["eframe/accesskit"]` (refines the earlier workspace-root spot-check). Citation corrections: `crates/ui-dialogs/src/host.rs:94-95` is `drain()` internals, not a registry (`:1`,`:12` match; the registry is `lib.rs`, ≥143 `pub mod`); `crates/ui-egui/src/prefs_dialog.rs:488-509` builds the app-local `PrefsWindow` (`:493`), the framework `PreferencesWindow` is constructed at `:554` and shown in the main-window pass (`app.rs:1232`) at this revision; ui-egui `dialogs.rs:1` MATCH (≥110 `pub mod` + 32 `pub use`).
+- Serena note: health checks passed for craft-libs and winit-storytold; the egui health check FAILED twice and the vectorcraft health check failed repeatedly (rust-analyzer initialize death under load from other sessions' builds; the vectorcraft run 1 passed symbol tests before the timeout) — those findings rely on direct read-only file reads instead of Serena symbols, per the fallback rule; re-run when the machine is idle.
+- In progress (delegated read-only surveys running): E4 command-palette inventory, E10 pure-main FilmCraft/PDFCraft citations, E12 selected host rows.
+- Owner input needed: E5/DR-4 target matrix (above) and E11 manual QA ownership/testers.
+- No Rust builds have been run in this pass; another session holds the build slot (cargo/nextest/rustc active on this machine).
+
+## Spike charters S1-S4
+
+Every spike runs on a labeled non-production `spike/<id>-<topic>` branch, never main or a production PR branch, and is upstreamed by PR or discarded. Falsification criteria and a proposed two-to-three-working-day effort bound are recorded before work starts; the bound is not a calendar commitment. G2 records go/no-go, ADR amendments, and PR revalidation. Charters are identical in intent to the high-level design document's validation approach.
+
+- **S1 cross-viewport app-modal gating.** Test blocked presses/closes, keyboard ownership, focus return, sheets, menus, and shortcuts across two viewports. Go only if no input reaches a blocked window and ordering is correct. Falsified by any leaked input, focus theft, or undefined menu/shortcut/Cmd-Tab scope. Fallback: native disabled-parent/session mechanism or existing app PR while DR-1 is renegotiated.
+- **S2 floating/docked palette state survival** (first feature spike). Use E3 VectorCraft facts; test floating, docking, undocking, and redocking across the agreed state list. Go only with preserved state or an approved loss list and migration API. Falsified by loss of Memory/widget IDs, popups, drags, scroll, focus, query, or persistence beyond the approved list. Fallback: retain the app implementation behind a flag and redesign the state API.
+- **S3 early sheet verification.** Test craft-libs #4447 and the existing craft-dialogs path for parentage, dismissal, focus return, and app-modal interaction. Falsified by wrong parent, stale answer, focus loss, or broken interaction. Fallback: disabled-parent/app-modal or existing app-specific sheet until a shared API passes.
+- **S4 hide-on-deactivate and collection behavior.** Test H1-H3 on every E5/DR-4 target across deactivate, re-show, Spaces, Stage Manager, full-screen, and multiple monitors. Falsified by any background visibility, input/focus leak, or wrong re-show target (a DR-9 residual). Fallback: explicit tested logic only for that residual; otherwise no extra logic.
+
+Platform/upstream hypotheses under test: H1 window level alone may or may not hide floating/utility windows on deactivate; H2 `setHidesOnDeactivate` may not propagate to child windows; H3 Stage Manager, full-screen tiling, and space switches may override level and hide behavior; H4 sheet input-blocking scope and sheet-vs-app-modal interaction need S3 verification; H5 upstream acceptance of egui/winit changes remains open under DR-2.
+
+## Appendix A — canonical shared sections
+
+These sections are shared with `dialog-native-api-plan-v5.md` and must remain identical across both files.
+
+### A.1 Implementation ownership matrix
+
+[PROVEN] `craft-dialogs` is an existing crate at `crates/dialogs`, not a new crate. For the craft-libs rows, the existing-boundary column was checked at `918b67eee28a388bcb6d4bfaade5a707a50e3c79` on 29 December 2026; G0 revalidation against live upstream main (`0848d3ab6079`) is in progress. Work allocation and effort labels are planning estimates, not implemented changes.
 
 | Crate or repository | Existing boundary or role | Proposed implementation work | Planning effort |
 |---|---|---|---|
-| `craft-dialogs` | Native file/message queue and macOS panels/sheets (`crates/dialogs/src/lib.rs:3-20`) | Add the sheet choice, per-request presentation policy, and busy refusal in `CRAFT_DIALOGS_PROPOSAL.md`; do not move general egui dialog bodies here | Medium |
+| `craft-dialogs` | Native file/message queue and macOS panels/sheets (`crates/dialogs/src/lib.rs:3-20`) | Add the sheet choice, per-request presentation policy, and busy refusal in `FILE_DIALOGS_PROPOSAL.md`; do not move general egui dialog bodies here | Medium |
 | `craft-host` | Defines the `Files` service contract; `craft-dialogs` implements it and depends on `craft-host` (`crates/host/src/files.rs:1-8`, `crates/dialogs/src/service.rs:1334`, `crates/dialogs/Cargo.toml:17-23`) | Change only if picker policy must cross the service contract; no AppKit here and no reverse dependency on `craft-dialogs` | Small |
-| `craft-appkit` | Safe wrappers for AppKit calls that need `unsafe` (`crates/appkit/src/lib.rs:1-10`) | Add safe sheet, panel, level, and hide wrappers where safe crates cannot call AppKit directly | Medium |
-| `craft-window` | Window policy and macOS integration; already has a system color panel (`crates/window/src/color_panel.rs:1-143`, `crates/window/Cargo.toml:16`) | Own native window policy, parent/level/collection behavior, and system-panel integration; extend the existing color panel rather than duplicate it | Large |
+| `craft-appkit` | Safe wrappers for AppKit calls that need `unsafe` (`crates/appkit/src/lib.rs:1-10`) | Add safe sheet, panel, level, hide, and traffic-light wrappers where safe crates cannot call AppKit directly | Medium |
+| `craft-window` | Window policy and macOS integration; already has a system color panel (`crates/window/src/color_panel.rs:1-143`, `crates/window/Cargo.toml:16`) | Own native window policy, parent/level/collection behavior, traffic-light policy for dialog panes, and system-panel integration; extend the existing color panel rather than duplicate it | Large |
 | `craft-color-ui` | Color-picker UI and its adapter to the `craft-window` system panel (`crates/color-ui/src/ui/picker/system_panel.rs:3-47`, `crates/color-ui/Cargo.toml:25,40`) | Adopt the shared presentation policy while preserving color editing and panel-session behavior; do not wrap the system panel again | Small |
 | `craft-ui-panels` | Owns `Dialog`, `DialogHost`, `DialogPlacement`, lifecycle, and an existing docking module (`crates/ui-panels/src/dialog/mod.rs:1-46`, `modal.rs:56-69`, `host.rs:743-849`, `crates/ui-panels/src/lib.rs:29`, `docking/floating.rs:1-7`, `docking/native.rs:1-10`) | Main presentation API, modality and lifecycle policy, backend selection, and extension of the existing docking module if E3/E9/S2 shows it fits VectorCraft | Large |
 | `craft-ui-shell` | Owns per-window `WindowDialogs` and AppShell host execution (`crates/ui-shell/src/shell/app_shell/dialogs.rs:1-77`) | Route owners/parents and cross-window input policy through the shell; integrate the app-modal gate | Large |
-| `craft-ui-patterns` | Ready-made Preferences and form dialogs built on `craft-ui-panels` (`crates/ui-patterns/src/patterns/preferences/window.rs:444-445`) | Adopt the new presentation API and defaults; keep settings/form behavior and add no AppKit to dialog bodies | Small |
+| `craft-ui-patterns` | Ready-made Preferences and form dialogs built on `craft-ui-panels` (`crates/ui-patterns/src/patterns/preferences/window.rs:444-445` at local `918b67e`; the gate moved to `:460-461` at upstream `0848d3ab`) | Adopt the new presentation API and defaults; keep settings/form behavior and add no AppKit to dialog bodies | Small |
 | egui | Viewport, input-routing, focus, and accessibility primitives | Add only the primitives proved necessary for native hosting, cross-viewport input/focus policy, and AccessKit behavior | Unrated until E1/E6/E8 and S1 |
 | winit | OS window creation and platform window behavior | Add only the required window/panel, parent, level, and collection primitives; DR-2 decides upstream or shim | Unrated until E1/E7 and S1/S4 |
 
-[PROPOSAL] Crate effort uses four labels. Small means a bounded additive change. Medium means several modules or platform paths. Large means a cross-cutting API or behavior change. Unrated means the named evidence and spikes must size the work first; it is the crate counterpart of app Unrated below.
+System color work is split between `craft-window` (NSColorPanel session) and `craft-color-ui` (picker UI and adapter). Font-panel ownership is not assigned here; E12 must name the implementing crate before W2. No new crate is required by default; DR-8 is the only proposed new-crate option.
 
-[PROPOSAL] System color work is split between `craft-window`, which owns the NSColorPanel session, and `craft-color-ui`, which owns the picker UI and adapter. Font-panel ownership is not assigned here; E12 must name the implementing crate before W2. Neither case justifies putting general dialog bodies in `craft-dialogs`.
+### A.2 Canonical 25-column survey header
 
-[PROPOSAL] No new crate is required by default for file/message dialogs or the general dialog host. DR-8 chooses between extending the existing `craft-ui-panels` docking module and creating a new crate for VectorCraft-specific gaps; that is the only proposed new-crate option.
-
-[PROPOSAL] App effort uses three size labels. Small means policy or API adoption at existing call sites. Medium means migrating a custom host or several flows with their state and result routing. Large means many dialog bodies or a custom window/palette system requiring several PRs. Provisional means any part of the estimate rests on evidence beyond a complete current-main census: dated, detached, complete-build, PR-only, REPORTED, lower-bound, or E4/E10/E12-incomplete evidence. All sized app estimates in this draft are Provisional because the census is partial. Unrated means evidence is insufficient even for a provisional estimate. Separate track marks the Tauri/webview policy work outside this migration. A scoped label such as "Small for files, Provisional; overall Unrated" estimates only that subset. Every row still needs its own survey and parity/QA row; no label authorizes code deletion. Live gh states below are REPORTED observations, not current-main code evidence.
-
-| App | Host evidence and status | Expected app-side work | Estimate |
-|---|---|---|---|
-| TextureCraft | [PROVEN] Shared `DialogHost` and Settings in current main; [REPORTED] `craft-dialogs` files at `1b34eba`; [PR-CLAIM] #910/#929/#1172 | Set file policy; migrate Settings, New Project, and Unsaved Changes; keep stale-answer checks | Medium, Provisional |
-| MaterialCraft | [REPORTED] `craft-dialogs` and local busy/stale-answer logic in the scoped proposal at `1b34eba`; other hosts are E12 gaps | Replace the local busy wrapper with the shared API; keep document/graph answer binding; survey other dialogs under E12 | Small for files, Provisional; overall Unrated |
-| DesignCraft | [REPORTED] `craft-dialogs` use in the scoped proposal at `1b34eba`; other hosts are E12 gaps | Adopt file policy; survey remaining dialogs before estimating their migration | Small for files, Provisional; overall Unrated |
-| CADCraft | [REPORTED] Live gh check 29 Dec: cadcraft#1534 merged 10 Nov 2026; current-main host not surveyed | Compare current main and the merged fix with the crate before assigning migration; retain command and document policy | Unrated |
-| DeckCraft | [PROVEN] Shared host and separate Preferences viewport in current main; [REPORTED] Quit flow at `1b34eba` and deckcraft#1958 closed unmerged 2 Dec; current file path needs E2 | Migrate host call sites and Preferences; establish the current file path before changing it; keep Quit policy and remove platform code only after parity | Medium, Provisional |
-| FilmCraft | [REPORTED] Live gh check 29 Dec: filmcraft#4529 merged 7 Dec; complete-build host evidence only; [PR-CLAIM] #6182; pure main is an E10 gap | Preserve the merged sheet/Quit behavior; revalidate current main; migrate Preferences and remaining dialogs; keep stale-answer checks | Medium, Provisional |
-| GridCraft | [PROVEN] Own in-app host in current main; [PR-CLAIM] #4392/#4393/#4394; [REPORTED] other-author #2908 open at the 29 Dec gh check, capability unverified | Replace or bridge the own host and migrate many Open, Save, font, ref-edit, and per-window flows; several PRs expected; survey command search | Large, Provisional |
-| SoundCraft | [PROVEN] In-app Preferences and plugin hosts in current main; [PR-CLAIM] #1449/#2345; plugin hosts are out of scope | Migrate Preferences, files, and ordinary dialogs; leave plugin editors unchanged | Medium, Provisional |
-| WordCraft | [PROVEN] Own `StackDialog` layers and native files at detached upstream `9c2d5b45`, not current main; [PR-CLAIM] dialog PRs | Migrate the per-window host, Save, Find/Replace, utility panels, and system font/color; preserve document and window state | Large, Provisional |
-| AniCraft | [PROVEN] Own `egui::Window` helper in current main; [PR-CLAIM] #972/#973; command palette needs E4 | Migrate helper users and Settings/Document Settings; classify the command palette separately | Medium, Provisional |
-| craft-launcher | [PROVEN] In-app Settings `egui::Modal` in current main; several other dialog classes need E12 rows | Migrate Settings and each alert, feed, release-note, uninstall, and color row after survey | Medium, Provisional |
-| PhotoCraft | [PROVEN] Shared host, lower-bound module listing, and missing macOS color implementation in current main; individual bodies are E12 gaps | High-volume call-site migration and color-panel adoption; the shared host reduces platform code but not inventory or QA | Large, Provisional |
-| VectorCraft | [PROVEN] Two registries and lower-bound listings in current main; [REPORTED] owner-described palettes; E3/E12 gaps | Migrate both registries and the custom palette state by extending the existing docking module if S2 fits; several PRs expected | Large, Provisional |
-| PDFCraft | [PR-CLAIM] Save/Preferences PRs; [REPORTED] complete-build host evidence only; pure main is an E10 gap | Migrate Save and Preferences; verify parentage across document windows and tabs | Medium, Provisional |
-| SolidCraft | [PROVEN] `Panel::window`/`Container` path in current main; exact body is an E12 gap | Survey the custom host before estimating migration | Unrated |
-| Serein | [REPORTED] Complete-build shared modal chrome only; current main not read | Obtain current-main citations before estimating migration | Unrated |
-| EffectCraft | E12 evidence gap; no current-host claim | Survey before estimating | Unrated |
-| FieldCraft | E12 evidence gap; no current-host claim | Survey before estimating | Unrated |
-| DataCraft | E12 evidence gap; no current-host claim | Survey before estimating | Unrated |
-| PCBCraft | E12 evidence gap; no current-host claim | Survey before estimating | Unrated |
-| ArtCraft and ArtCraft-X | [PROVEN] Tauri/webview manifests and windows in the second-pass evidence | DR-6 policy only; no egui/AppKit migration is authorized here | Separate track |
-
-[PROPOSAL] W2's "zero required app changes" applies only to introducing the shared backend behind the old API. It does not mean the completed feature needs no app changes. W4 and W5 still perform the migrations above, and no app-side platform-code deletion occurs before G3 plus that instance's green parity row and E11 QA.
-
-## Decisions requested
-
-### DR-1: Where is modality enforced?
-
-**DECISION**: craft-libs, egui, and winit maintainers jointly with the owner. Needed by G1. **Default on no response**: G1 does not close and no library modality PR proceeds; existing app behavior remains unchanged.
-
-Options:
-
-- **A, hybrid**: native sheets for document-modal prompts, plus a cross-viewport input gate for app-modal windows. Trade-off: two mechanisms, but each matches the scope it can actually enforce.
-- **B, event-loop only**: winit/egui own all modality. Trade-off: one routing layer, but native menu, shortcut, sheet, and AppKit behavior must be specified and tested.
-- **C, native session/disabled parent**: AppKit owns more of the modality. Trade-off: stronger native behavior may be possible, but content remains egui and cross-viewport focus, automation, and fallback behavior need proof.
-
-**PROPOSAL**: recommend A, subject to S1. An egui layer inside one viewport is not proposed as an app-modal enforcement mechanism.
-
-### DR-2: Upstream-first or fork divergence?
-
-**DECISION**: egui/winit/craft-libs maintainers, with the owner for any fork exception. Needed by G1 and W1. **Default on no response**: W1 is blocked; no new fork divergence is created by this plan.
-
-Options are upstream-first with a time-boxed fork shim, or a longer-lived fork with an explicit divergence policy. **PROPOSAL**: upstream-first; any shim has an owner, expiry/review date, and upstream-or-discard outcome. Upstream acceptance is an open question, not an expectation.
-
-### DR-3: What is a palette's cardinality and above-document scope?
-
-**DECISION**: owner, with maintainer advice. Needed by G1 and before the palette pilot. **Default on no response**: the palette ADR and pilot are blocked; existing palette behavior remains unchanged.
-
-Options:
-
-- App-singleton, level-based command palette above all document windows.
-- Per-document, child-based tool palette above only its owner.
-- Per-role hybrid: app-singleton command palette and per-document document tools.
-
-**PROPOSAL**: recommend the per-role hybrid. **DECISION**: if the chosen option conflicts with the plain reading of owner requirement 4, the item returns to the owner for clarification; maintainers or this plan cannot silently reinterpret that requirement.
-
-### DR-4: Which macOS versions and window environments are supported?
-
-**DECISION**: owner. Needed at G0. **Default on no response**: G0 cannot exit (E5 missing) and S4 has no target matrix to test against.
-
-The requested matrix covers macOS versions, Spaces, Stage Manager, full-screen, multi-monitor, and the expected app-modal scope for menus, keyboard shortcuts, Cmd-Tab, and Apple Events. [PROPOSAL] Behavior on these environments is a test hypothesis, not a stated macOS fact in this draft.
-
-### DR-5: Is accessibility a hard requirement?
-
-**DECISION**: maintainers jointly with the owner. Needed by G1 and G3. **Default on no response**: G1 does not close, no app-side implementation is deleted, and G3 cannot sign off.
-
-**PROPOSAL**: make it a hard requirement. Every presentation needs an accessibility tree and a control/automation path, with VoiceOver pilot QA. A native window hosting egui content is not automatically accessible just because its chrome is native.
-
-### DR-6: May InApp/web app-modal degrade to viewport-modal?
-
-**DECISION**: owner. Needed by G1. **Default on no response**: no app-modal guarantee is claimed on InApp/web targets and the modality ADR remains open; the native macOS pilot does not silently decide this policy.
-
-Options are to accept and document viewport-modal degradation, or reject it and block/disable app-modal presentations on those targets. **PROPOSAL**: accept and document the degradation only if the owner confirms it satisfies requirement 3. If it conflicts with that requirement's plain reading, the decision returns to the owner; maintainers do not settle it.
-
-### DR-7: What governs an app-specific escape hatch?
-
-**DECISION**: craft-libs maintainers, with app maintainers and the owner for exceptions. Needed by G1 and before W2/W4. **Default on no response**: G1 does not close for W2, no new escape hatches are sanctioned, existing app-specific code is frozen against additions, and W4 is blocked. Silent per-app `cfg!` presentation branches are not accepted as the migration mechanism.
-
-**PROPOSAL**: one declared, feature-gated module per exceptional app, with exact path, named maintainer and owner approver, expiry/review date, mandatory survey row, justification, and removal plan. This replaces unreviewed app-specific AppKit conditionals instead of opening a new ad-hoc channel.
-
-### DR-8: Extend the existing docking module or create a new crate?
-
-**DECISION**: craft-libs and VectorCraft maintainers, with the owner consulted because requirement 5 names VectorCraft palettes. Needed by G2 and W2. **Default on no response**: W2 palette work and W5 migration are blocked; app implementations remain untouched.
-
-Options are extending the existing `craft-ui-panels` `docking` module or creating a new crate. [PROVEN] At `918b67eee28a388bcb6d4bfaade5a707a50e3c79`, `crates/ui-panels/src/lib.rs:29` declares `pub mod docking;`; `docking/floating.rs:1-7` describes floating groups on layers or in OS windows, and `docking/native.rs:1-10` describes native dock windows in viewports. [PROPOSAL] Extend that module if E3/E9/S2 shows its state and backend requirements fit VectorCraft; otherwise use a new crate. Existing docking code does not prove VectorCraft parity, state survival, modality, hide-on-deactivate, or accessibility. Deprecate app copies after W5 only with maintainer signoff and owner consultation.
-
-### DR-9: When is explicit hide-on-deactivate logic required?
-
-**DECISION**: maintainers jointly with the owner. Needed by G2/S4. **Default on no response**: no explicit hide logic is added beyond the empirically tested baseline, and the palette pilot cannot claim hide-on-deactivate parity.
-
-**PROPOSAL**: first test whether window level alone produces the required behavior on each target macOS version. Add explicit logic only for empirically confirmed residual cases such as Spaces, full-screen, or Stage Manager. Window-level sufficiency, Stage Manager, and full-screen behavior are hypotheses for S4, not facts asserted here.
-
-## Current-state evidence, partial lower bound
-
-This is not an exhaustive census. It lists the host classes and examples that affect the architecture; individual dialog bodies, modality, cardinality, persistence, and accessibility remain G0 survey rows.
-
-### Shared libraries
-
-| Claim | Status and evidence | What remains open |
-|---|---|---|
-| Shared `DialogHost::run` draws in-app layers. | PROVEN: `craft-libs` main read 28 Dec, `crates/ui-panels/src/dialog/host.rs:849`; call at `crates/ui-shell/src/shell/app_shell/dialogs.rs:55-56`. | Revalidate line numbers and enumerate every caller at G0. |
-| `Dialog::viewport()` / `viewport_with(WindowSpec)` is an opt-in separate-viewport path. | PROVEN: `crates/ui-panels/src/dialog/modal.rs:233-250` in that checkout. | AppKit host class, parent/level, modality, hide/re-show, and AX behavior are not proven by this citation. |
-| `PreferencesWindow` uses `.embedded()` for in-app presentation; without it macOS calls `dialog.viewport()`. | PROVEN: `crates/ui-patterns/src/patterns/preferences/window.rs:444-445`. | Whether the resulting viewport is a normal window or panel, and its modality, remain open. |
-| Existing `docking` module supports floating groups on layers and native dock windows in OS viewports. | PROVEN: craft-libs `918b67eee28a388bcb6d4bfaade5a707a50e3c79`, `crates/ui-panels/src/lib.rs:29`, `docking/floating.rs:1-7`, and `docking/native.rs:1-10`. | VectorCraft state, persistence, AX, and hide-on-deactivate parity remain E3/E9/S2/S4; existence does not prove requirement 4 or 5 fit. |
-| System color panel has a shared session and picker adapter. | PROVEN: craft-libs `918b67eee28a388bcb6d4bfaade5a707a50e3c79`, `crates/window/src/color_panel.rs:1-143`, `crates/color-ui/src/ui/picker/system_panel.rs:3-47`, and `crates/color-ui/Cargo.toml:25,40`. | App-side switches, modality, parent/level, hide/re-show, and AX behavior remain per-instance rows; craft-libs #3186 is PR-CLAIM. |
-| File pickers already have a native AppKit path through `craft-dialogs`. | PROVEN: `crates/host/src/files.rs:2`, `crates/host/src/lib.rs:122`, `crates/dialogs/src/native.rs:1-14`, and `crates/dialogs/src/macos.rs:1-14` in the read checkout. | Sheet parentage and behavior for each app remain per-instance survey rows. Do not re-wrap working system pickers. |
-
-### Applications
-
-| App and checkout | Host evidence | Status and limits |
-|---|---|---|
-| AniCraft main | Dialog helper uses in-app `egui::Window`, `src/windows.rs:26-27`; Ctrl+K command palette and F1 shortcut sheet are listed at `src/dialogs.rs:2`. | PROVEN for those lines. Palette cardinality, activation, level, and hide behavior are REPORTED only as requirements and need E4. |
-| craft-launcher main | Settings uses in-app `egui::Modal`, `crates/ui-egui/src/settings_dialog.rs:1-2` and `sheet.rs:22-23`. | PROVEN for Settings; release notes, uninstall, feed alerts, and color picker need individual rows. |
-| DeckCraft main | Shared `DialogHost` via `WindowDialogs`, `crates/ui-egui/src/dialogs.rs:4-7,301`; Preferences is a separate viewport on macOS at `dialogs/preferences.rs:463-471`. | PROVEN for host class and viewport call. NSPanel/sheet status and modality are not proven. Font and other dialogs remain in-app unless an open PR says otherwise. |
-| GridCraft main | Own dialog system draws in-app `egui::Window`, `crates/ui-egui/src/dialogs/show.rs:221` and `ref_edit.rs:177`. | PROVEN for host class. Open panel, Save Changes, font panel, and command-search behavior need individual evidence. |
-| PhotoCraft main | Framework `DialogHost` at `crates/ui-egui/src/control/dialogs.rs:3,111`; `dialogs/system_color_picker.rs:1-9` says the macOS setting has no system-dialog implementation and the in-app picker remains. | PROVEN for class host and that color-picker path. The roughly 120 top-level dialog modules are a lower-bound listing, not individually host-read. |
-| SoundCraft main | Preferences uses in-app `egui::Window`, `preferences.rs:860`; plugin editors are plugin-hosted native windows at `app.rs:495`. | PROVEN for those examples. Plugin-hosted windows are out of scope; file dialogs and remaining dialogs need rows. |
-| TextureCraft main | Settings uses `.embedded()`, `settings_window.rs:158`; framework `DialogHost` at `crates/ui-egui/src/lib.rs:545`. | PROVEN for current main host. Open PRs #910, #929, and #1172 are claims below, not current-main facts. |
-| VectorCraft main | Two in-app registries: `crates/ui-dialogs/src/host.rs:1,12,94-95` and `crates/ui-egui/src/dialogs.rs:1`; Preferences calls a non-embedded `PreferencesWindow` at `crates/ui-egui/src/prefs_dialog.rs:488-509`. | PROVEN for those host calls. Roughly 150 plus 90 modules are lower-bound listings. Palette facts are REPORTED by the owner and pending E3. |
-| WordCraft upstream `9c2d5b45808661bb1cabfd844e313808d4531afa` | Dialogs at that detached upstream commit use in-app `StackDialog` layers: `crates/ui-egui/src/dialogs.rs:1-2`, `dialogs/host.rs:4,11,311-349`, `app/frame.rs:230`, and `updates_ui.rs:485`. Native file dialogs use the host files service at `apps/wordcraft/src/main.rs:66`. | PROVEN for that detached upstream commit. Own-window and sheet machinery in #6864/#6865/#7087/#7369/#7659 is PR-CLAIM, not upstream fact. |
-| SolidCraft main | Dialog bodies call `panel.window(ctx).show`, `crates/ui-egui/src/params_dialog.rs:613-644`; `Container` wraps `egui::Window` at `crates/ui-kit/src/container.rs:443,1222-1223`. | PROVEN for the read host path. Exact `Panel::window` body and every module remain survey gaps. |
-| FilmCraft and PDFCraft | No pure current-main checkout was available for the second-pass inventory. Complete-build deltas show in-app hosts and PR-specific non-embedded Preferences paths. | REPORTED only for current main. Do not cite complete-build line numbers as pure-main evidence; G0 must obtain clean main citations. |
-| ArtCraft and ArtCraft-X | ArtCraft contains Tauri desktop dependencies and a separate pure-egui `artcraft-native/` app; ArtCraft-X is Tauri 2 with webview windows. | PROVEN for the manifest/window files read in the second pass. Tauri/webview presentation is a separate track, not covered by the egui/AppKit proposal. |
-| Serein | The available complete-build checkout describes shared in-app modal chrome at `crates/ui/src/dialog.rs:1-3`. | REPORTED for current main because only that checkout was read. #1228 concerns live resize, not dialog architecture. |
-
-## Open-PR capability claims
-
-[REPORTED] Live status refreshed 28 December 2026 at 19:28 UTC with `gh search prs --author mocenigo --owner <org> --state open --limit 200`: 62 open storytold PRs, one tangency-labs PR, one ViceVerse-cz PR; the relevant rows were unchanged from the earlier check. The query covers only PRs authored by `mocenigo`, so PRs by other authors need separate checks. The limit matters: an earlier default-limit query returned 30 storytold rows, which was not evidence of closure. Re-run the query if circulation is delayed.
-
-| PR(s), all open at the check | Claimed capability, not merged fact | Verification and fallback |
-|---|---|---|
-| craft-libs #2658, #2947; egui #55; winit #42 | Opt-in windowed dialogs and macOS utility panels. | PR-CLAIM. Inspect actual public API, compile status, parent/level/modality/AX behavior in S1/S3/S4. Fallback: current in-app `DialogHost` or existing separate viewport; do not assume panel behavior. |
-| craft-libs #6032 | App-modal windows with blocked-window feedback and native title bar. | PR-CLAIM. S1 must test two viewports, menus, shortcuts, focus return, sheets, and Cmd-Tab scope. Fallback: current in-app modal only; it is not an app-modal guarantee. |
-| craft-libs #4447 | `mac::begin_sheet` / `mac::end_sheet`. | PR-CLAIM. S3 must verify parentage, dismissal, focus return, and interaction with app-modal windows. Fallback: existing craft-dialogs file sheets or app-specific sheet code such as WordCraft #6864, also PR-CLAIM. |
-| craft-libs #3186 | macOS system Colors panel in place of the in-app color picker. | PR-CLAIM. Verify actual switch and fallback on every caller. Fallback: current in-app picker; PhotoCraft main explicitly lacks the macOS system implementation. |
-| craft-libs #5805, #4096, #4097, #4528 | Document windows as peers, panes at their own zoom, unified toolbar, and dock-group header behavior. | PR-CLAIM. These affect window ownership and palette docking but do not by themselves prove modality or palette behavior. Fallback: each app's current window system. |
-| WordCraft #6864, #6865, #7087, #7369, #7659 | Save Changes sheet and Find/Replace window; system font/color panels; Paragraph and six other utility panels; More Colors system panel. | PR-CLAIM, all live open. Current upstream fallback is the in-app StackDialog host, except native file dialogs. #7659's actual NSColorPanel switch was not located in the second pass and remains citation-pending. |
-| TextureCraft #910, #929, #1172 | Settings in a modal OS window; New Project and Unsaved Changes as sheets. | PR-CLAIM. Fallback: current embedded/in-app hosts cited above. |
-| GridCraft #4392, #4393, #4394 | Open panel as its own window; Save Changes sheet; system font panel. | PR-CLAIM. Current main host is in-app; exact Open/Font fallbacks need G0 citations. Other-author #2908 was open at the 29 Dec check below; its capability remains PR-CLAIM. |
-| PDFCraft #8852, #10678 | Save Changes sheet and Preferences in a native modal window. | PR-CLAIM. Pure-main citations are pending; do not use complete-build evidence as main evidence. |
-| SoundCraft #1449, #2345 | File dialogs as sheets; dialogs in their own windows with app-modal blocking. | PR-CLAIM. Fallback: current in-app hosts. [REPORTED] A static local conflict-resolution candidate for #2345 exists but has not been built, pushed, or changed on GitHub. |
-| DeckCraft #2207, #2190 | System font panel/color picker and one native window per presentation. | PR-CLAIM. Fallback: current shared host and existing separate viewports. |
-| FilmCraft #6182 | Preferences as an app-modal window of its own on macOS. | PR-CLAIM. Pure-main fallback citation is pending; complete-build evidence shows the PR delta only. |
-| AniCraft #972, #973 | Settings and Document Settings in native modal windows. | PR-CLAIM. Fallback: current in-app `egui::Window` helper. |
-
-### Scoped file-dialog PR status, 29 December 2026
-
-[REPORTED] These live gh reads reconcile the historical scoped proposal with the mocenigo-only census above. States and heads are observations, not current-main behavior evidence; E2 must inspect code and compile status.
-
-| PR | Live state at the 29 Dec check | How this plan uses it |
-|---|---|---|
-| [cadcraft#1534](https://github.com/storytold/cadcraft/pull/1534) | MERGED 10 Nov 2026 | Do not list CADCraft as waiting for this PR. Compare current main and the merged fix with `craft-dialogs` before assigning work. |
-| [deckcraft#1958](https://github.com/storytold/deckcraft/pull/1958) | CLOSED unmerged 2 Dec 2026 | Not an open fallback or current capability. Establish DeckCraft's current file-dialog path under E2/E12. |
-| [filmcraft#4529](https://github.com/storytold/filmcraft/pull/4529) | MERGED 7 Dec 2026 | Preserve and revalidate the merged sheet/Quit behavior on current main before proposing migration. |
-| [gridcraft#2908](https://github.com/storytold/gridcraft/pull/2908) | OPEN; other author; head `85602765bf653d18eb1d946cb4395768bc3a72a1` | Outside the mocenigo-only query. Capability remains PR-CLAIM; verify sheets, parentage, stale answers, and compile status. |
-| [soundcraft#1449](https://github.com/storytold/soundcraft/pull/1449) | OPEN; head `409b7f19b9343f4b1e4d098d784e54a7b17ac7fd` | Capability remains PR-CLAIM; verify sheet behavior, the resize crash fix, and compile status. |
-
-[REPORTED] Non-dialog PRs such as WordCraft #6866/#6885/#6996/#6998 are tracked separately and are not evidence for this architecture. [DECISION] WordCraft #4303 remains excluded from the owner's complete builds under the existing owner decision.
-
-## Proposed classification and API model
-
-[PROPOSAL] Classify each dialog instance with independent fields, not one large enum. A native window can host egui content; a separate viewport can be a normal window or a panel; child-above-owner is not above-all-documents; and modality class is not the mechanism that enforces it.
-
-[PROPOSAL] The G0 survey template must literally contain these 25 independent columns, word for word:
+Word-for-word identical in the companion document; do not invent a shorter classification enum.
 
 | Instance ID | App(s) | API/library | Modality class | Enforcement mechanism | Window host | Content toolkit | Window level | Child ordering | Collection behavior | Activation | AX/automation role | Dismissal + focus return | Persistence/restoration | Cardinality/lifetime | Hide-on-deactivate mechanism | Re-show policy | Query/state survival | Floating/docked | Embedded/web/Tauri fallback | App-side AppKit code to remove | App-modal scope (menus/shortcuts/Cmd-Tab/Apple Events) | Multi-screen/space | Evidence | Confidence |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 
-[PROPOSAL] The shared API should expose presentation policy and lifecycle capabilities in craft-libs, with egui/winit supplying only the window primitives they own. Apps select a role and modality class instead of calling AppKit directly. Exact signatures wait for G0 and the ADRs.
+### A.3 Target modality guarantee matrix
 
-### Target modality guarantee matrix
-
-This matrix states proposed guarantees to validate, not current platform facts.
+Guarantees to validate, not current platform facts. Identical in the companion document.
 
 | Backend | Local/document modal | Global/app modal | Non-modal/floating palette | Validating evidence |
 |---|---|---|---|---|
-| In-app egui layer | [PROVEN] Current in-app hosts exist (citations above). [PROPOSAL] Scope is the containing viewport/window; S1 must confirm the boundary. | [PROPOSAL] Not sufficient as the sole enforcement mechanism; S1 must confirm the boundary. | [PROPOSAL] Current layer behavior only; above-all and hide-on-deactivate are unproven. | [PROPOSAL] G0 host census; S1; S4. |
+| In-app egui layer | [PROVEN] Current in-app hosts exist (citations in the companion document). [PROPOSAL] Scope is the containing viewport/window; S1 must confirm the boundary. | [PROPOSAL] Not sufficient as the sole enforcement mechanism; S1 must confirm the boundary. | [PROPOSAL] Current layer behavior only; above-all and hide-on-deactivate are unproven. | [PROPOSAL] G0 host census; S1; S4. |
 | Separate normal egui viewport | [PROPOSAL] Possible with explicit parent and input policy. | [PROPOSAL] Possible only with a cross-viewport gate or native mechanism approved in DR-1. | [PROPOSAL] Candidate host; level, collection, and re-show behavior unknown until S4. | [PROPOSAL] S1, S4, AX/accessibility pilot. |
 | Panel/utility viewport | [PROPOSAL] Candidate for local tools, subject to parent and modality tests. | [PROPOSAL] Same app-modal constraint as a normal viewport unless DR-1 selects a native mechanism. | [PROPOSAL] Candidate for floating palettes; level sufficiency is an S4 hypothesis. | [PROPOSAL] PR API inspection; S1, S2, S4. |
 | AppKit sheet | [PROPOSAL] Preferred candidate for document-modal Save/confirm prompts, subject to S3. | [PROPOSAL] Not assumed to own the whole app; any wider scope needs S1/DR-1. | [PROPOSAL] Not used as a non-modal palette host in this plan. | [PROPOSAL] S3 and sheet-vs-app-modal parity rows. |
 | System file/font/color picker | [PROVEN] Native file pickers and the craft-window/craft-color-ui color-panel path exist; [PR-CLAIM] app-side color/font switches remain open-PR claims where applicable. | [PROPOSAL] Not used as a general app-modal mechanism in this plan. | [PROPOSAL] Not used as a palette host in this plan. | [PROPOSAL] Per-instance survey; do not re-wrap working pickers. |
-| InApp/web/Tauri | [PROPOSAL] Viewport/canvas-local modality only unless another mechanism is proven. | [DECISION DR-6] Proposed degradation to viewport-modal or rejection/blocking; no guarantee is claimed now. | [PROPOSAL] Separate track; no behavior assumed. | [PROPOSAL] DR-6 and a separate webview survey. |
+| InApp/web/Tauri | [PROPOSAL] Viewport/canvas-local modality only unless another mechanism is proven. | [DECISION DR-6] Web keeps current behavior as the default path (R6); no app-modal guarantee is claimed. | [PROPOSAL] Separate track; no behavior assumed. | [PROPOSAL] DR-6 and a separate webview survey. |
 
-## Command palettes and VectorCraft docking
+### A.4 Evidence IDs and G0 exit
 
-[PROPOSAL] Command palettes and document tool palettes may need different cardinality and re-show targets. DR-3 decides whether the command palette is app-singleton above all documents, while document tools may remain per-document children. Requirement 4's above-all reading remains an owner interpretation until then.
+E1-E6 are the six G0 deliverables; E7-E12 close the remaining load-bearing gaps. Identical in the companion document, which also tracks G0 progress.
 
-[PROPOSAL] S4 must empirically test window level, deactivate, re-show, Spaces, Stage Manager, full-screen, and multi-monitor behavior on the DR-4 target matrix. Explicit alpha, mouse-event, or hide logic is only for residual failures approved under DR-9.
+| ID | Evidence | Proposed owner | Needed by / default |
+|---|---|---|---|
+| E1 | Current fork event-flow map: event-loop owner, per-viewport contexts, input entry/exit | Survey coordinator with egui/winit/craft-libs maintainers | G0; missing blocks modality ADR |
+| E2 | Compile/status table for every affected open PR, actual head and fallback | Survey coordinator with PR owners | G0 and every later gate; stale PR-CLAIM corrected |
+| E3 | VectorCraft palette creation, drag, dock, state, persistence, AX facts | VectorCraft maintainer with survey coordinator | G0/S2; missing blocks shared-palette design |
+| E4 | Command-palette inventory: host, cardinality, activation, level, re-show target | App maintainers with survey coordinator | G0/DR-3; missing blocks palette pilot |
+| E5 | Target macOS/version/environment matrix and app-modal scope | Owner, DR-4 | G0; missing blocks G0 and leaves S4 without targets |
+| E6 | AccessKit/AX tree and control-API status per presentation class | craft-libs/accessibility maintainers with survey coordinator | G0/DR-5; missing blocks accessibility signoff |
+| E7 | Actual APIs/compile status for craft-libs #2658/#2947/#6032/#4447/#3186 and egui/winit PRs | Library maintainers with survey coordinator | G0/G2; unsupported claims stay PR-CLAIM |
+| E8 | Current `FrameInput`/input-routing facts for app-modal gating | egui/winit maintainers with survey coordinator | G0/S1; plan-cited names are not evidence |
+| E9 | Existing `ui-panels` docking coverage and gaps, appkit/window facts, and the VectorCraft extension boundary | craft-libs/VectorCraft maintainers with survey coordinator | G0/DR-8; missing blocks W2 palette work |
+| E10 | Pure current-main FilmCraft/PDFCraft citations separate from complete-build deltas | Respective app maintainers with survey coordinator | G0; complete-build evidence cannot substitute |
+| E11 | Manual QA signoff/testers for pilot and every later instance | Owner with app maintainers | G3/every W4 deletion; missing blocks deletion |
+| E12 | Remaining lower-confidence hosts, system font-panel ownership, and individual bodies listed in the companion document | App maintainers with survey coordinator | G0 for load-bearing rows; otherwise owner-approved deferral |
 
-[REPORTED] VectorCraft's draggable/dockable palettes are the reference implementation named by the owner. G0 E3 must establish creation, drag, dock, undock/redock, state ownership, widget identity, popup behavior, scroll/focus state, persistence/versioning, restoration with closed documents, multiple docks, and accessibility. [PROPOSAL] S2 is the first feature spike because floating-to-docked state loss could invalidate the shared-module design before any app migration starts.
+G0 exits only when E1-E6 exist and every other load-bearing unknown is closed or owned with a due gate.
 
-## Spikes and falsification criteria
+### A.5 Gates and waves
 
-[PROPOSAL] The plan and spikes share the same hypothesis list:
-
-- **H1**: window level alone may or may not hide floating/utility windows on application deactivate; S4 tests each DR-4 target before explicit logic is written.
-- **H2**: `setHidesOnDeactivate` may not propagate to child windows; S4 must verify this rather than assume it.
-- **H3**: Stage Manager, full-screen tiling, and space switches may override level and hide behavior; DR-9 permits explicit logic only for confirmed residual cases.
-- **H4**: sheet input-blocking scope and sheet-vs-app-modal interaction require S3 verification; the existing crate documentation is evidence for the sheet path, not proof of every interaction.
-- **H5**: upstream acceptance of egui/winit changes remains open under DR-2; no merge is assumed.
-
-[PROPOSAL] Spikes run on labeled, non-production `spike/<id>-<topic>` branches off the relevant forks; each is upstreamed by PR or discarded. The time-box is two to three working days per spike, with a named maintainer/owner role assigned at G1; it is not a delivery commitment. G2 records go/no-go, amends ADRs, and revalidates every affected open PR.
-
-| Spike | Question and go criterion | Falsification / fallback |
-|---|---|---|
-| S1: cross-viewport app-modal gating | Can two viewports enforce the DR-1 scope, including blocked presses/closes, keyboard ownership, focus return, sheets, menus, and shortcuts? Go only if no input reaches a blocked window and the modal remains correctly ordered. | Any leaked input, focus theft, or undefined menu/shortcut/Cmd-Tab scope fails the proposed gate. Fallback: native disabled-parent/session mechanism or retain the existing app PR while DR-1 is renegotiated. |
-| S2: floating/docked palette state survival | Can VectorCraft-style state survive floating, docking, undocking, and redocking across the agreed state list? Go only with preserved state or an explicitly approved loss list and migration API. | Loss of Memory/widget IDs, popups, drags, scroll, focus, query, or persistence beyond the approved list falsifies the proposed extension of the existing docking module. Fallback: keep the app implementation behind a flag and redesign the state API. |
-| S3: early sheet verification | Do craft-libs #4447 and the existing craft-dialogs path produce correctly parented Save/message sheets with dismissal, focus return, and app-modal interaction? | Wrong parent, stale answer, focus loss, or broken sheet/app-modal interaction fails the pilot candidate. Fallback: disabled-parent/app-modal presentation or the existing app-specific sheet until a shared API passes. |
-| S4: hide-on-deactivate and collection behavior | On each DR-4 target, does the proposed window level already hide and re-show floating/utility windows correctly across deactivate, Spaces, Stage Manager, full-screen, and multiple monitors? | Any background visibility, input/focus leak, or incorrect re-show target is a residual case for DR-9. Fallback: explicit tested hide logic only for that residual case; otherwise no extra logic. |
-
-## Gates, pilot, and migration waves
-
-[PROPOSAL] G3 assesses the pilot run as wave W3; the pilot appears in both tables by design. Gates decide whether the next wave may start; waves carry the work and its rollback path.
-
-### Gate criteria
+Identical in the companion document.
 
 | Gate | Entry and exit criteria | Blocking rule |
 |---|---|---|
-| [PROPOSAL] G0: cited survey | Six deliverables complete: E1 current fork event-flow map; E2 PR compile-status table; E3 VectorCraft palette facts; E4 command-palette inventory with host/cardinality/activation; E5 owner target macOS list; E6 AccessKit status per presentation. No load-bearing unknown remains. | A missing item blocks G0 and the dependent ADR or spike. |
-| [PROPOSAL] G1: ADRs | DR-1 through DR-9 answered or their explicit defaults applied; ADRs cover host/toolkit, modality, level/ordering/collection, lifecycle, palette state, accessibility, and escape hatch. | No library PR or app deletion without the required decisions. |
-| [PROPOSAL] G2: spikes | S1-S4 have written go/no-go results, falsification evidence, ADR amendments, and open-PR revalidation. Spike branches are upstreamed or discarded. | A failed spike blocks the dependent backend or palette choice; it does not justify silent app-specific divergence. |
-| [PROPOSAL] G3: pilot assessment | The W3 pilot covers at least one document-modal sheet, one app-modal dialog, and one floating palette, with baseline capture, green parity rows, accessibility checks, and manual QA. | No app-code deletion before G3. A failed assessment rolls back the pilot only; existing app code remains. |
-
-### Wave entry, exit, and rollback
+| G0: cited survey | E1-E6 complete; no load-bearing unknown remains | Missing item blocks G0 and dependent ADR/spike |
+| G1: ADRs | DR-1 through DR-9 answered or defaults applied; ADRs cover host/toolkit, modality, level/ordering/collection, lifecycle, palette state, accessibility, escape hatch | No library PR or app deletion without required decisions |
+| G2: spikes | S1-S4 written go/no-go, falsification evidence, ADR amendments, PR revalidation; branches upstreamed or discarded | Failed spike blocks dependent choice, not silent divergence |
+| G3: pilot assessment | W3 covers one document-modal sheet, one app-modal dialog, one floating palette; baseline, green parity, accessibility, manual QA | No app-code deletion before G3; failed assessment rolls back pilot only |
 
 | Wave | Entry | Exit | Rollback |
 |---|---|---|---|
-| [PROPOSAL] W0: evidence, decisions, and spikes | Plan approval and the G0 evidence phase. | G0, G1, and G2 complete; no load-bearing unknown remains. | No production code; discard spike branches under the upstream-or-discard rule. |
-| [PROPOSAL] W1: egui/winit primitives | G2 go for dependent spikes and DR-2. | Required fields/APIs merged upstream or pinned in a time-boxed shim, with the old API still compiling. | Revert the pin/shim; no app migration depends on an unmerged assumed API. |
-| [PROPOSAL] W2: craft-libs presentation layer | G2 and W1 exit. | Selectable backends, modality policy, accessibility contract, governed escape hatch, and palette-policy extension behind the old API with zero required app changes. | Feature flag and old paths remain; rollback removes the new selection path. |
-| [PROPOSAL] W3: pilot integration | W2 exit and baseline captured. | Assessed at G3: green parity and QA for the sheet, app-modal dialog, and floating palette. | Roll back the pilot PR; no app-side hack is deleted. |
-| [PROPOSAL] W4: app migrations | G3 green and W2 exit. [PROPOSAL] Proposed order: TextureCraft, DeckCraft, WordCraft, GridCraft/SoundCraft, FilmCraft/PDFCraft, AniCraft/launcher, then PhotoCraft/VectorCraft specifications. | Each instance has its own green parity row and QA before deletion. | Per-app flag and retained old path. Pilot success alone never authorizes deletion elsewhere. |
-| [PROPOSAL] W5: VectorCraft full palette migration | S2 go, W2 module, and DR-8 location decision. | All floating/docked behavior, persistence, accessibility, and QA rows green. | Keep the VectorCraft implementation behind a flag indefinitely; deprecation of app copies requires separate maintainer signoff and owner consultation. |
+| W0: evidence, decisions, and spikes | Plan approval and the G0 evidence phase | G0, G1, and G2 complete; no load-bearing unknown remains | No production code; discard spike branches under the upstream-or-discard rule |
+| W1: egui/winit primitives | G2 go for dependent spikes and DR-2 | Required APIs merged upstream or time-boxed shim pinned; old API compiles | Revert pin/shim; no dependence on unmerged assumed API |
+| W2: craft-libs presentation layer | G2 and W1 exit | Selectable backends, modality policy, accessibility contract, governed escape hatch, palette-policy extension behind old API with zero required app changes | Feature flag/old paths remain |
+| W3: pilot integration | W2 exit and baseline captured | Assessed at G3: green parity and QA for sheet, app-modal dialog, floating palette | Roll back pilot PR; no app-side hack deleted |
+| W4: app migrations | G3 green and W2 exit. Order: TextureCraft, DeckCraft, WordCraft, GridCraft/SoundCraft, FilmCraft/PDFCraft, AniCraft/launcher, then PhotoCraft/VectorCraft specifications | Each instance has its own green parity row and QA before deletion | Per-app flag/old path; pilot success never authorizes deletion elsewhere |
+| W5: VectorCraft full palette migration | S2 go, W2 module, DR-8 decision | All floating/docked behavior, persistence, accessibility, QA rows green | App implementation kept behind flag indefinitely; deprecation needs maintainer signoff and owner consultation |
 
-### Baseline and parity matrix
+W2's "zero required app changes" applies only to introducing the shared backend behind the old API; W4/W5 still perform the call-site migrations, and no app-side platform-code deletion occurs before G3 plus that instance's green parity row and E11 QA.
 
-[PROPOSAL] G3 entry requires before/after screenshots, event logs, accessibility-tree snapshots, and behavior notes for each pilot instance. Every later app-side deletion requires that instance's own row to be green, not only the pilot's. No row is claimed fully automatable before G0 proves the named harness; rows with a manual component are labeled Mixed.
+### A.6 Parity matrix P1-P11
+
+G3 entry requires before/after screenshots, event logs, accessibility-tree snapshots, and behavior notes for each pilot instance. Every later app-side deletion requires that instance's own green row. No row is fully automatable until G0 proves the named harness; any row with a manual component is Mixed. Identical in the companion document.
 
 | ID | Required check | Automation status | Proposed evidence |
 |---|---|---|---|
-| [PROPOSAL] P1 | Palette MUST NOT be visible when the app is in the background. | Mixed | Automated window/AX visibility query after G0 harness approval; manual visual check for deactivate, Spaces, Stage Manager, and full-screen. |
-| [PROPOSAL] P2 | Input MUST NOT reach other windows during app-modal presentation. | Mixed | Automatable event-log input attempts via the G0-selected harness [PROPOSAL]; manual menu, shortcut, and Cmd-Tab scope checks. |
-| [PROPOSAL] P3 | Focus MUST NOT be stolen on show, deactivate, or re-show. | Mixed | Automatable focused-element/event-log assertions after G0 harness approval; manual keyboard and VoiceOver checks. |
-| [PROPOSAL] P4 | Spaces and Stage Manager behavior matches the DR-4 policy. | Manual | Recorded manual charter per DR-4 version plus screenshots and window/AX snapshots; no unreliable automation coverage is claimed. |
-| [PROPOSAL] P5 | Multi-monitor positioning and re-show target are correct. | Mixed | Automated geometry/window query after G0 harness approval; manual drag between displays and re-show check. |
-| [PROPOSAL] P6 | State persists across relaunch. | Mixed | Automatable launch/set-state/quit/relaunch assertion after G0 harness approval; manual relaunch QA. |
-| [PROPOSAL] P7 | App-modal scope covers menus, shortcuts, and Cmd-Tab as decided in DR-1/DR-4. | Mixed | Automated shortcut/event attempts where possible; Cmd-Tab and system-menu behavior require explicit manual/OS-level verification. |
-| [PROPOSAL] P8 | Sheet and app-modal interaction is correct. | Mixed | Automated attached-sheet/event sequence where possible; manual overlapping presentation and dismissal test. |
-| [PROPOSAL] P9 | Quit-while-open restoration follows policy. | Mixed | Automatable relaunch state assertion after G0 harness approval; manual restoration UX check. |
-| [PROPOSAL] P10 | Accessibility snapshot exposes the expected role, label, default action, and control path. | Mixed | Automatable AccessKit/AX snapshot and control-API test after G0 harness approval; manual VoiceOver pilot QA remains required. |
-| [PROPOSAL] P11 | Keyboard, IME, dismissal, and focus return match baseline. | Mixed | Automatable key/event tests where stable after G0 harness approval; manual IME, dismissal, focus-return, and VoiceOver verification. |
+| P1 | Palette MUST NOT be visible when the app is in the background, EXCEPT open/save dialogs and preferences, which remain visible (owner policy 29 Dec 2026, R8). | Mixed | Automated window/AX visibility query after G0 harness approval; manual visual check for deactivate, Spaces, Stage Manager, and full-screen. |
+| P2 | Input MUST NOT reach other windows during app-modal presentation. | Mixed | Automatable event-log input attempts via the G0-selected harness; manual menu, shortcut, and Cmd-Tab scope checks. |
+| P3 | Focus MUST NOT be stolen on show, deactivate, or re-show. | Mixed | Automatable focused-element/event-log assertions after G0 harness approval; manual keyboard and VoiceOver checks. |
+| P4 | Spaces and Stage Manager behavior matches the DR-4 policy. | Manual | Recorded manual charter per DR-4 version plus screenshots and window/AX snapshots; no unreliable automation coverage is claimed. |
+| P5 | Multi-monitor positioning and re-show target are correct. | Mixed | Automated geometry/window query after G0 harness approval; manual drag between displays and re-show check. |
+| P6 | State persists across relaunch. | Mixed | Automatable launch/set-state/quit/relaunch assertion after G0 harness approval; manual relaunch QA. |
+| P7 | App-modal scope covers menus, shortcuts, and Cmd-Tab as decided in DR-1/DR-4. | Mixed | Automated shortcut/event attempts where possible; Cmd-Tab and system-menu behavior require explicit manual/OS-level verification. |
+| P8 | Sheet and app-modal interaction is correct. | Mixed | Automated attached-sheet/event sequence where possible; manual overlapping presentation and dismissal test. |
+| P9 | Quit-while-open restoration follows policy. | Mixed | Automatable relaunch state assertion after G0 harness approval; manual restoration UX check. |
+| P10 | Accessibility snapshot exposes the expected role, label, default action, and control path. | Mixed | Automatable AccessKit/AX snapshot and control-API test after G0 harness approval; manual VoiceOver pilot QA remains required. |
+| P11 | Keyboard, IME, dismissal, and focus return match baseline. | Mixed | Automatable key/event tests where stable after G0 harness approval; manual IME, dismissal, focus-return, and VoiceOver verification. |
 
-## Governance and scope
-
-[PROPOSAL] The DR-7 escape hatch is exceptional and temporary. It requires a declared location, feature gate, named maintainer and owner approver, expiry/review date, mandatory survey row, justification, and removal plan. [PROPOSAL] Silent per-app AppKit conditionals are not an approved migration path.
-
-Not being asked in this discussion:
-
-- [DECISION] System-modal dialogs owned by the operating system beyond the app.
-- [PROPOSAL] Re-wrapping system file, font, or color pickers that already work natively.
-- [PROPOSAL] Eliminating sheets; the proposal is to library-ize and verify them.
-- [PROPOSAL] Plugin-hosted editor windows.
-- [PROPOSAL] A Tauri/webview architecture migration; that is a separate track with DR-6 policy only.
-- [PROPOSAL] Popovers, context menus, toasts, and ordinary dock panels unless a survey row shows they share the dialog host.
-- [PROPOSAL] Non-macOS presentation niceties beyond the required fallback decision.
-- [DECISION] Immediate deletion of app code or immediate closure/rebase of open PRs.
-
-## Risk register
-
-| Risk | Mitigation and gate |
-|---|---|
-| [PROPOSAL] Fork divergence if upstream rejects required primitives. | DR-2 upstream-first policy, time-boxed shim, and W1 rollback. |
-| [PROPOSAL] Accessibility regression when content moves to a new host. | DR-5 hard requirement, E6 evidence, P10 AX snapshot, and manual VoiceOver QA at G3. |
-| [PROPOSAL] State loss during floating/docked transitions. | E3 VectorCraft facts, S2 falsification criteria, and DR-8 module decision before W5. |
-| [PROPOSAL] Stale or incorrect open-PR claims. | E2 status/compile table and revalidation at every gate; unsupported rows remain PR-CLAIM. |
-| [PROPOSAL] Automation overclaim or missing manual coverage. | Conservative P1-P11 labels, G0 harness proof, and E11 manual signoff before every deletion. |
-
-## G0 evidence backlog and owners
-
-[PROPOSAL] These IDs are canonical across the plan and this discussion document. E1-E6 are the six G0 exit deliverables; E7-E12 close the remaining load-bearing evidence gaps.
-
-| ID | Evidence required | Proposed owner | Needed by / default |
-|---|---|---|---|
-| E1 | Current fork event-flow map: event-loop owner, per-viewport contexts, input entry/exit. | Survey coordinator with egui/winit/craft-libs maintainers | G0; missing blocks the modality ADR. |
-| E2 | Compile/status table for every affected open PR, including actual head and fallback. | Survey coordinator with PR owners | G0 and every later gate; stale PR-CLAIM must be corrected. |
-| E3 | VectorCraft palette creation, drag, dock, state, persistence, and AX facts. | VectorCraft maintainer with survey coordinator | G0 and S2; missing blocks shared-palette design. |
-| E4 | Command-palette inventory with host, cardinality, activation, level, and re-show target. | App maintainers with survey coordinator | G0 and DR-3; missing blocks palette pilot. |
-| E5 | Target macOS/version/environment matrix and app-modal scope. | Owner, DR-4 | G0; missing blocks G0 and leaves S4 without a target matrix. |
-| E6 | AccessKit/AX tree and control-API status for every presentation class. | craft-libs/accessibility maintainers with survey coordinator | G0 and DR-5; missing blocks accessibility signoff. |
-| E7 | Actual APIs and compile status for craft-libs #2658/#2947/#6032/#4447/#3186 and egui/winit PRs. | Library maintainers with survey coordinator | G0/G2; unsupported claims stay PR-CLAIM. |
-| E8 | Current `FrameInput`/input-routing facts relevant to app-modal gating. | egui/winit maintainers with survey coordinator | G0/S1; plan-cited names are not evidence. |
-| E9 | Existing `ui-panels` docking coverage and gaps, appkit/window facts, and the VectorCraft extension boundary. | craft-libs/VectorCraft maintainers with survey coordinator | G0/DR-8; missing blocks W2 palette work. |
-| E10 | Pure current-main FilmCraft/PDFCraft citations, kept separate from complete-build PR deltas. | Respective app maintainers with survey coordinator | G0; complete-build evidence cannot substitute for main evidence. |
-| E11 | Manual QA signoff and testers for pilot and every later instance. | Owner with app maintainers | G3 and every W4 deletion; missing blocks deletion. |
-| E12 | Remaining lower-confidence evidence: system font-panel ownership, DesignCraft hosts beyond the reported file-dialog path, EffectCraft, FieldCraft, DataCraft, MaterialCraft hosts beyond the reported file-dialog path, PCBCraft, SoundCraft files, GridCraft Open/Font, SolidCraft `Panel::window`, and individual PhotoCraft/VectorCraft bodies. | App maintainers with survey coordinator | G0 for load-bearing rows; otherwise explicitly deferred with owner approval. |
-
-## Glossary
-
-- **Window host vs content toolkit**: the host owns the OS window or in-app layer; the toolkit draws the content. A native host can contain egui content.
-- **Modality class vs enforcement mechanism**: class says whether a dialog is non-modal, local modal, or app modal; mechanism says what actually blocks input.
-- **Local modal vs app modal**: local modal affects one main/document window; app modal is intended to affect the whole application.
-- **Window level vs child ordering vs collection behavior**: level concerns stacking relative to other windows, child ordering concerns owner/parent relationships, and collection behavior concerns Spaces, full-screen, and related OS presentation.
-- **Palette cardinality**: whether a palette is app-singleton, per-document, or assigned per role.
-- **Escape hatch**: a declared, approved, time-limited exception to the shared presentation path, with a survey row and removal plan.
-- **Parity matrix**: the before/after behavioral, accessibility, and negative-test checks required for each migrated instance.
-- **Vertical slice**: one pilot covering a sheet, an app-modal dialog, and a floating palette so cross-cutting mechanisms are tested together.
-- **Baseline capture**: screenshots, event logs, AX snapshots, and behavior notes recorded before changing a pilot instance.
-- **Spike branch**: a labeled, non-production branch used to test a hypothesis, then upstreamed or discarded.
-- **Upstream-or-discard**: the required outcome for spike and shim work; it must not become permanent unreviewed divergence.
-- **Default-on-no-response**: the gate-tied result when a decision owner does not answer, preventing silence from becoming approval.
-
-## Review status and requested response
-
-Two independent architectural reviews changed the plan to require independent classification axes, a host-by-toolkit cross-product, explicit lifecycle fields, a backend modality matrix, concrete G0 deliverables, non-production spikes with falsification criteria, a three-part vertical slice, per-instance deletion gates, governed escape hatches, and numbered decision requests. A closure review then found three cross-artifact blockers: survey-column mismatch, parity-row mismatch, and gate/wave sequence mismatch. The canonical plan v5 and this draft reconcile them; artifact-level re-review returned **CLOSED** on 28 December 2026, and live PR status was refreshed at 19:28 UTC. A separate three-pass review of the ownership and app-impact matrices and the scoped PR/citation corrections returned **CLOSED** on 29 December 2026 with no blockers or major issues; the five scoped file-dialog PR states were refreshed by live gh reads that day. This is ready for maintainer circulation as a discussion draft, not an approved implementation plan.
-
-Please respond by DR number rather than with a general endorsement. Corrections to PROVEN, PR-CLAIM, or REPORTED rows are welcome. Until G0-G3 and explicit owner/maintainer approval complete, this document authorizes no code change.
+The W3 pilot covers at least one document-modal sheet, one app-modal dialog, and one floating palette. Baseline capture is a G3 entry criterion.
