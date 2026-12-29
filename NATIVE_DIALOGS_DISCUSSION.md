@@ -199,6 +199,31 @@ Requested by the owner 29 December 2026; deepened the same day with E7 PR-diff e
 5. **Crash-fix residuals:** gridcraft#2908/#4392 and soundcraft#1449 carry data-loss/crash fixes; craft-dialogs adoption addresses the crash class (non-blocking queue, PROVEN `lib.rs:3-19`), but each app's triggers must be re-verified (S3 + app QA) before any PR closure.
 6. **E10/E12 host facts that change the math:** filmcraft and pdfcraft already use craft-dialogs `FilePanels` for files (their open PRs concern sheets/parentage, not adoption); materialcraft and designcraft already use craft-dialogs with hand-rolled busy-refusal (materialcraft `native_dialogs.rs:146-148`; designcraft `file_dialogs.rs` `AskKey:39-50`) — those hand-rolled refusals would be superseded by `FILE_DIALOGS_PROPOSAL.md`'s `try_ask` — DEFERRED with the file-dialog discussion (see the deferral note above); solidcraft uses rfd directly with its own egui::Window host (adoption candidate, no open dialog PR); gridcraft uses rfd blocking pickers directly (crash-prone) with its own egui::Window host; deckcraft is already on craft-dialogs via the craft facade.
 
+### Ad-hoc code reuse assessment (29 Dec 2026, evening)
+
+Method: three read-only inventories (office apps, media apps, library worktrees) over the ArtCraft workspace worktrees, mines and completes; git log/diff/grep only, no builds. Serena health-checks failed or timed out for all 25 repos under load (another session holds the build slot) — reported explicitly per repo; all evidence is labeled read-only git data. Fractions are pattern-sampled estimates (±10pp), deduplicated per PR family; committed diffs only.
+
+**Numbers (deduplicated insertions):**
+
+| Survey | Ad-hoc insertions | Reusable plumbing (R) | Already library-side (L) | App-specific (A) |
+|---|---|---|---|---|
+| Office apps (wordcraft, gridcraft, deckcraft, pdfcraft, texturecraft; 59 worktrees with unique commits) | ~12,070 | ~30% (~3,500 lines) | ~15% (~1,800) | ~55% (~6,600) |
+| Media apps (vectorcraft, soundcraft, anicraft, filmcraft, photocraft, solidcraft) | ~15,800 (+3,540 VectorCraft lines on main) | ~8-12% novel | ~20-25% | ~65-70% |
+
+**Verdict.** Confirmed for the window-mechanics subset: of purely native-window mechanics, ~70-80% already has a library counterpart — merged on craft-libs main (status-bar drag #4446, the `app_modal` gate, `caption_regions`, `StartDrag`, `WindowLevel`, the docking module) or in open PRs/worktrees (#4447 sheets, #2658/#2947 windowed panels, winit#42/egui#55 `with_panel`, #6032 modal beep, #4096 panes, font/color panels, #4097 toolbar; ~120-160k unique library-side insertions across the worktrees after dedup by patch-stack family). The reuse path is merge the library PR + re-pin the app + delete the app copy, not rewrite. Not confirmed for ad-hoc code overall: ~55-70% is app-specific content and policy (menu structures, shortcut maps, dialog content, document semantics) that stays app-side by design (R9, ownership boundaries, CR rules).
+
+**Novel reusable plumbing — no library counterpart yet (feeds the H2 worklist):**
+
+1. NSWindow tracking/enumeration + hide-on-deactivate — `soundcraft-complete/apps/soundcraft/src/main.rs:82,102` (`HeldWindow = Weak<NSWindow>`, `NSApplication.windows()`) → craft-appkit/craft-window.
+2. Traffic-light positioning + active-app check — `AniCraft-mine/src/platform.rs:675,873` (issue #187) → craft-appkit.
+3. AppKit event-tap/dequeue half of `native_menu.rs` (~200 generic lines; `soundcraft-menu-keys/apps/soundcraft/src/native_menu.rs:96`, `AniCraft-menubar/src/native_menu.rs:280` `currentEvent()`); menu content stays Class A → craft-appkit.
+4. Open-panel `runModal` re-entrancy-avoidance wrapper — `gridcraft-open-panel/apps/gridcraft/src/open_panel.rs` (52 lines) → craft-window.
+5. Per-window sheet-state field pattern — `texturecraft-complete/crates/ui-egui/src/lib.rs:594` (`save_sheet_window: Option<Retained<NSWindow>>`) → craft-window.
+
+**Duplication debt to retire once the library PRs land:** status-bar drag reimplemented 4× (`gridcraft-statusdrag/crates/ui-egui/src/tabs.rs:471`, deckcraft, `texturecraft framework.rs:262`, wordcraft `chrome/tests.rs:72`); WordCraft child-window tying `panels.rs` copied 6× (`addChildWindow_ordered` `:42-46`, `hidesOnDeactivate` workaround `:31`); `save_sheet.rs` written 2× (wordcraft 96 lines, gridcraft 89 lines); traffic-light metrics 3× (`gridcraft-title-lights/crates/ui-egui/src/ribbon/title_bar.rs:5-47`, deckcraft-bars, `wordcraft traffic_lights.rs`); `font_panel.rs` replicated across deckcraft/gridcraft/wordcraft (`NSFontPanel orderFront` at `:226`).
+
+**VectorCraft:** `panel_docking.rs` (2,745 lines on main) and `doc_windows.rs` (794) are app dock-layout policy riding on already-shared plumbing (`craft::ui::runtime::drag`, `craft::ui::shell::{DocumentWindow, Frame, TitleBar}`) — confirms DR-8's extend-the-used-module direction.
+
 ## Current-state host census
 
 Condensed from the 28-29 December drafts; citations name their revision. Revalidated during this G0 pass (29 Dec): the craft-dialogs row, the shared-library rows below, and the application rows marked PROVEN/MATCH; remaining gaps are named inline.
@@ -451,7 +476,7 @@ Identical in the companion document.
 
 W2's "zero required app changes" applies only to introducing the shared backend behind the old API; W4/W5 still perform the call-site migrations, and no app-side platform-code deletion occurs before G3 plus that instance's green parity row and E11 QA. Owner clarification 29 Dec 2026 (R9): the libraries must be able to default to old behavior, but when an application uses a library command (palette, file dialog, settings window, any dialog) and a native implementation path exists, the result is native automatically — app changes are confined to the API used and must be minimal, if any.
 
-### A.6 Parity matrix P1-P11
+### A.6 Parity matrix P1-P12
 
 G3 entry requires before/after screenshots, event logs, accessibility-tree snapshots, and behavior notes for each pilot instance. Every later app-side deletion requires that instance's own green row. No row is fully automatable until G0 proves the named harness; any row with a manual component is Mixed. Identical in the companion document.
 

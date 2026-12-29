@@ -134,7 +134,7 @@ The owner directed (29 Dec 2026) that every case where a choice about utility wi
 
 ## 7. Application impact
 
-Principle (R5): applications adopt presentation policy at existing call sites; no platform-specific code is added to apps, and existing app-side platform code is removed only after that instance's own green parity row and E11 manual QA (the G3 rule). The per-app survey, host census, and effort estimates live in the companion document; they plan call-site policy adoption and QA, not platform code in apps. Open app PRs that implement presentation per app remain valid fallbacks until the shared API passes its spikes; conflicting PRs are left until a reviewer, maintainer, or the owner asks for an update (house rule). Which app-side PRs could later be superseded by the shared library work is tracked in the companion document's PR tables.
+Principle (R5): applications adopt presentation policy at existing call sites; no platform-specific code is added to apps, and existing app-side platform code is removed only after that instance's own green parity row and E11 manual QA (the G3 rule). The per-app survey, host census, and effort estimates live in the companion document; they plan call-site policy adoption and QA, not platform code in apps. Open app PRs that implement presentation per app remain valid fallbacks until the shared API passes its spikes; conflicting PRs are left until a reviewer, maintainer, or the owner asks for an update (house rule). Which app-side PRs could later be superseded by the shared library work is tracked in the companion document's PR tables. The 29 Dec 2026 ad-hoc-code reuse assessment — what fraction of app-side native-window code is reusable plumbing vs app-specific content, and the novel-plumbing H2 gap list — is in the companion document's 'Ad-hoc code reuse assessment' section.
 
 ## 8. Decisions requested
 
@@ -261,7 +261,7 @@ Identical in the companion document.
 
 W2's "zero required app changes" applies only to introducing the shared backend behind the old API; W4/W5 still perform the call-site migrations, and no app-side platform-code deletion occurs before G3 plus that instance's green parity row and E11 QA. Owner clarification 29 Dec 2026 (R9): the libraries must be able to default to old behavior, but when an application uses a library command (palette, file dialog, settings window, any dialog) and a native implementation path exists, the result is native automatically — app changes are confined to the API used and must be minimal, if any.
 
-### A.6 Parity matrix P1-P11
+### A.6 Parity matrix P1-P12
 
 G3 entry requires before/after screenshots, event logs, accessibility-tree snapshots, and behavior notes for each pilot instance. Every later app-side deletion requires that instance's own green row. No row is fully automatable until G0 proves the named harness; any row with a manual component is Mixed. Identical in the companion document.
 
