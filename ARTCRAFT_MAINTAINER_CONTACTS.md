@@ -1,20 +1,20 @@
 # ArtCraft public maintainer and community contacts
 
-Research date: 28 December 2026. Read-only public research using GitHub repository/org metadata, public README/MAINTAINERS/CODEOWNERS/CONTRIBUTING/GOVERNANCE files, organization profiles, and official project sites. Evidence URLs were checked live. No messages were sent, no communities were joined, and no email addresses, phone numbers, private channel IDs, or guessed Discord usernames are included.
+Research date: 28 December 2026. This read-only survey used GitHub repository and organization metadata, public README/MAINTAINERS/CODEOWNERS/CONTRIBUTING/GOVERNANCE files, organization profiles, and official project sites; every evidence URL was checked live. No messages were sent, no communities were joined, and the list includes no email addresses, phone numbers, private channel IDs, or guessed Discord usernames.
 
 ## How to read this list
 
 - **Explicit repository maintainer**: a repository file names an individual handle or organization team as an owner/maintainer.
-- **Explicit upstream project contact**: an upstream project's README/CODEOWNERS/GOVERNANCE file carried in a storytold fork names a handle. This does not prove that the person maintains the storytold fork.
-- **Org owner only, maintainer unknown**: the organization owns the repository, but no public individual-or-team maintainer mapping was found. This is not a claim that maintainers do not exist.
+- **Explicit upstream project contact**: an upstream README/CODEOWNERS/GOVERNANCE file inside a storytold fork names a handle. This does not show that the person maintains the fork.
+- **Org owner only, maintainer unknown**: the organization owns the repository and no public individual-or-team maintainer mapping was found. This is not a claim that none exist.
 - GitHub handles below are not Discord usernames. No maintainer was inferred from commit authorship.
 - storytold repositories had GitHub Discussions disabled at the research time. Use their public issues/PRs or the official ArtCraft community unless a repository says otherwise.
 
 ## Discord participation in this session
 
-No dedicated Discord participation connector is available. The connector inventory returned no Discord connector, so this session cannot join, read, or post to Discord through a dedicated tool.
+No Discord connector is in the tool inventory, so this session cannot join, read, or post to Discord.
 
-Use the public links below manually. Do not automate a Discord account. In particular, Serein's README describes Serein as unofficial/not endorsed by Discord and warns that account automation can violate Discord's Terms of Service; do not use Serein or another client for automated participation.
+Use the public links below manually, and do not automate a Discord account. Serein's README calls Serein unofficial and not endorsed by Discord, and warns that account automation can violate Discord's Terms of Service; do not use Serein or another client for automated participation.
 
 ## Priority contacts for the native-dialog discussion
 
@@ -31,7 +31,7 @@ Use the public links below manually. Do not automate a Discord account. In parti
 
 ## storytold Craft applications
 
-Unless a row states otherwise, the repository owner is **storytold**, no public individual-or-team maintainer mapping was found, and the public suite community is **https://discord.gg/artcraft**. The invite is published in the repositories' README files and on the official sites https://getartcraft.com and https://craft.wiki.
+Unless a row says otherwise, the repository owner is **storytold**, no public individual-or-team maintainer mapping was found, and the suite community is https://discord.gg/artcraft. The invite appears in the repositories' README files and on the official sites https://getartcraft.com and https://craft.wiki.
 
 | Repository | Public maintainer status | Public community/evidence |
 |---|---|---|
@@ -91,7 +91,7 @@ Unless a row states otherwise, the repository owner is **storytold**, no public 
 | [solidcore](https://github.com/tangency-labs/solidcore) | **Explicit repository maintainer**: @jyviko in [CODEOWNERS](https://github.com/tangency-labs/solidcore/blob/main/.github/CODEOWNERS) | README/CONTRIBUTING publish a #solidcore-dev channel link; no private channel ID is reproduced here |
 | [smlib](https://github.com/tangency-labs/smlib) | Org owner only, maintainer unknown; frozen fork with upstream NVIDIA SMLib/usd-brep reference | No repo-level community found |
 
-Other tangency-labs app packaging, library, design, tap, and website repositories were checked as org-owned with no public maintainer mapping in repo files. They are not priority contacts for the dialog architecture unless a specific code dependency is identified.
+Other tangency-labs packaging, library, design, tap, and website repositories are org-owned with no public maintainer mapping in repo files. They are not dialog-architecture contacts unless a specific code dependency is identified.
 
 ## ViceVerse-cz repositories
 
@@ -103,12 +103,12 @@ Other tangency-labs app packaging, library, design, tap, and website repositorie
 
 ## Scope exclusions and contact rules
 
-Excluded as unrelated to this work: ML/Unreal/streaming/commerce repositories, corpora, assets, CI and owner tooling, review/status apps, placeholder projects, and similar non-suite repositories. No personal contact details were collected from organization profiles.
+Excluded as unrelated: ML/Unreal/streaming/commerce repositories, corpora, assets, CI and owner tooling, review/status apps, placeholder projects, and similar non-suite repositories. No personal contact details were collected from organization profiles.
 
-When chasing a maintainer:
+To identify a maintainer:
 
 1. Use the explicit repository team/handle where one is listed.
-2. For org-owner-only rows, ask the organization or official community to identify the current maintainer; do not guess a person from commit history.
+2. For org-owner-only rows, ask the organization or official community to identify the current maintainer; do not guess from commit history.
 3. Distinguish storytold fork ownership from upstream project ownership for egui, winit, wgpu, and cpal.
 4. Ask maintainers to correct or supplement this public list with a repository-file evidence URL.
 5. Keep Discord participation manual and within each community's rules.
