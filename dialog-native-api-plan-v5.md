@@ -16,7 +16,7 @@ Current best estimate at craft-libs `918b67eee2` and egui `cabf4c840` (local mai
 | craft-libs — `crates/appkit` | `src/lib.rs` | Safe wrappers for the AppKit calls that need `unsafe` (sheets, panels, levels, hide-on-deactivate, traffic lights) |
 | craft-libs — `crates/color-ui` | `src/ui/picker/system_panel.rs` | Adopt the shared presentation policy; keep the existing system color-panel session (no re-wrap) |
 | craft-libs — `crates/ui-patterns` | `src/patterns/preferences/window.rs` | Preferences and form dialogs adopt the new presentation API and defaults |
-| craft-libs — `crates/dialogs` | `src/lib.rs`, `src/native.rs`, `src/macos.rs` | File-dialog sheet opt-in and refuse-while-busy (`FILE_DIALOGS_PROPOSAL.md`); message boxes unchanged |
+| craft-libs — `crates/dialogs` | `src/lib.rs`, `src/native.rs`, `src/macos.rs` | File-dialog sheet opt-in and refuse-while-busy (`FILE_DIALOGS_PROPOSAL.md`) — DEFERRED 29 Dec 2026: file dialogs reserved for a separate maintainer discussion; interim requirement (owner): file dialogs must be NATIVE, each app chooses sheet, window, or both per code path until the suite decides; message boxes unchanged |
 | craft-libs — `crates/host` | `src/files.rs` | Only if picker policy must cross the `Files` service contract |
 | egui (storytold fork) | input state (`FrameInput`), viewport builder | Only the primitives proven necessary: cross-viewport input gating, focus, accessibility |
 | winit (storytold fork) | macOS platform backend, window attributes | Only the primitives proven necessary: panel/utility windows, parent, level, collection behavior |
@@ -24,7 +24,7 @@ Current best estimate at craft-libs `918b67eee2` and egui `cabf4c840` (local mai
 
 ## 1. Purpose
 
-The owner's goal, stated to maintainers on 29 December 2026: stop adapting individual dialogs and palettes application by application, and instead provide them as native window objects from the shared libraries, so that applications need minimal, if any, modification. Modal dialogs must stay on top and come forward again immediately when a main window is clicked; dialog panes disable the green and yellow traffic lights; the web target keeps its current behavior as the default path; and the design should let Windows and Linux backends be added later without redesign.
+The owner's goal, stated to maintainers on 29 December 2026: stop adapting individual dialogs and palettes application by application, and instead provide them as native window objects from the shared libraries, so that applications need minimal, if any, modification. Modal dialogs stay on top via native modal window level; a click on a blocked main window is refused with the system beep and no manual re-raise is performed (R2); traffic lights follow the per-class mechanism of R3 (utility panels: yellow/green absent, red active; normal-title-bar dialog classes: yellow/green dimmed, red active); the web target keeps its current behavior as the default path (R6); and the design should let Windows and Linux backends be added later without redesign (R7).
 
 ## 2. Goals and non-goals
 
@@ -33,7 +33,7 @@ Goals:
 - Dialogs and palettes are native window objects on macOS, hosted by shared libraries, not content drawn and overlaid inside the main window.
 - Platform-specific code lives in shared libraries; applications adopt presentation policy at existing call sites.
 - Every dialog instance is classified (local/document modal, app modal, non-modal) with owner, parent, host, enforcement, lifetime, focus return, persistence, accessibility, and fallback recorded independently.
-- Command palettes float above document windows and disappear when the application is not frontmost (scope pending DR-3).
+- Command palettes float above document windows and disappear when the application is not frontmost (scope and cardinality ANSWERED by owner 29 Dec 2026 — R4/DR-3).
 - The architecture is platform-layered: a Windows or Linux backend can be added later without redesigning the API or touching applications.
 
 Non-goals:
@@ -51,30 +51,32 @@ Non-goals:
 Derived from the owner's requirements and his 29 December 2026 message to maintainers; tags mark embedded claims. This section is identical in the companion document.
 
 - **R1 Native objects.** Dialogs and palettes are native window objects, not content drawn and overlaid inside the main window. [PROPOSAL]
-- **R2 Modal stays on top.** A modal dialog remains above the application's windows; clicking a main window brings the modal forward again immediately rather than sending it to the background. [PROPOSAL; PR-CLAIM craft-libs#6032 implements "a press on a blocked window beeps, the modal stays in front"]
-- **R3 Traffic lights.** Dialog and utility-panel windows disable the green (zoom/full-screen) and yellow (minimize) traffic lights; the red close button remains. [PROPOSAL; PR-CLAIM app PRs such as anicraft#972 report disabled minimize/zoom buttons verified through macOS Accessibility]
-- **R4 Palettes float and hide.** Command palettes float above document windows and disappear when the application is not frontmost. The scope question is ANSWERED by the owner (29 Dec 2026): dialogs and palettes live in their own layer of windows atop the main windows (above all of them), and a non-modal palette attached to a specific main window disappears when switching to a different main window. Command-palette cardinality (app-singleton vs per-window) remains open under DR-3. [DECISION — owner message 29 Dec 2026]
+- **R2 Modal stays on top.** Modal windows remain in front via window level (native modal level above the app's normal windows); clicking a blocked main window does NOT bring it forward — the click is refused with the system beep and no manual re-raise is performed. Palette-class panels remain in front via floating level; dialog-class windows hosted as panels remain in front of their owner via parent/child ordering and do NOT float (owner-confirmed mechanism split 29 Dec 2026). [DECISION — owner 29 Dec 2026: native modal level, no re-raise; panel mechanism split owner-confirmed; PR-CLAIM craft-libs#6032 implements the beep]
+- **R3 Traffic lights.** Mechanism per class (owner guidance 29 Dec 2026): utility-panel windows (small title bar) use the AppKit default `.utilityWindow` style mask — yellow/green ABSENT, red close button present and active; normal-title-bar dialog classes (preferences, Find/Replace, settings class) have yellow/green DIMMED (disabled, present-but-grayed) with red active. [DECISION — owner 29 Dec 2026; supersedes the earlier blanket "disable" wording; the PR-CLAIM anicraft#972 AX verification predates this classification]
+- **R4 Palettes float and hide.** Command palettes float above document windows and disappear when the application is not frontmost. The scope question is ANSWERED by the owner (29 Dec 2026): dialogs and palettes live in their own layer of windows atop the main windows (above all of them), and a non-modal palette attached to a specific main window disappears when switching to a different main window. Command-palette cardinality is ANSWERED by the owner (29 Dec 2026): the app chooses via its existing API — app-singleton and per-window palettes both remain valid and the libraries support both. [DECISION — owner messages 29 Dec 2026; EARMARKED for future suite-wide consistency — see the earmark list]
 - **R5 Shared platform code.** Platform-specific code lives in shared libraries; applications adopt presentation policy at existing call sites, with minimal, if any, app modification. [PROPOSAL]
 - **R6 Wasm/web default.** The web (Wasm) target keeps the current window-in-window behavior unchanged; it remains the default path wherever no platform-specific path exists. [PROPOSAL — owner message, 29 Dec 2026]
 - **R7 Portable design.** The architecture must allow Windows and Linux backends to be added later without redesign; the owner will not implement those platforms personally (no dedicated hardware; virtual machines are a possibility). [PROPOSAL — owner message, 29 Dec 2026]
-- **R8 Hide-on-deactivate policy.** All dialogs and palettes — EXCEPT open/save dialogs and preferences — disappear when the application is no longer frontmost; open/save and preferences remain visible. [DECISION — owner message 29 Dec 2026]
+- **R8 Hide-on-deactivate policy.** PALETTES disappear when the application is no longer frontmost and reappear when it returns frontmost; DIALOGS DO NOT disappear — they remain visible like normal windows; PREFERENCE/SETTINGS WINDOWS DO NOT disappear — they remain visible in the background with their normal title bar. Mechanism note (AppKit, owner-confirmed 29 Dec 2026): NSPanel defaults `hidesOnDeactivate=true` — palette-class panels keep that default; dialog-class windows hosted as panels MUST set `hidesOnDeactivate=false` so they remain visible per this rule; `hidesOnDeactivate` is per-window and does not propagate to child windows, and a child window is nevertheless hidden when its parent is hidden or miniaturized (S4 test). [DECISION — owner messages 29 Dec 2026, explicit corrections: in general a palette disappears, a dialog does not; preferences stay visible. File dialogs are DEFERRED — their deactivate behavior belongs to the separate maintainer discussion.]
+- **R9 Native when the library API is used.** The libraries must be able to default to old behavior (the old path stays available as fallback). BUT when an application uses a library command to open a palette, file dialog, settings window, or any dialog, and the library contains a native implementation path for it, the result IS native with native behavior — automatically, not via opt-in parameters. Application changes are confined to the API used (which library command they call) and must be minimal, if any. Classification (palette vs dialog, modal vs not, dockable vs not) stays with the application through the API it already calls — no new classification descriptors [EARMARKED for future suite-wide consistency — see the earmark list]; the global libraries (craft-libs, egui, winit) specify and implement only the drawing and appearance/disappearance behavior keyed to that API, with minimal hooks in applications, if any. Consequence: an unmodified application that already calls the library command API gets native behavior automatically once the path exists (it still builds and remains usable); applications on platforms without a native path, or using app-specific APIs, keep old behavior. [DECISION — owner messages 29 Dec 2026, correcting the earlier opt-in framing and adding the classification principle]
 
 ## Title-bar policy
 
-Owner rules (29 December 2026), with definitions by reference to the owner's complete builds: a **small title bar** is the utility-panel title bar (roughly half height) as on the Paragraph settings panel in the owner's WordCraft complete build; a **normal title bar** is the standard window title bar as on Preferences in the owner's fixed complete DeckCraft build. **Any dockable palette has the small title bar unless expressly stated otherwise** — the owner confirmed on 29 Dec 2026 that this includes VectorCraft's dockable palettes, and expressly excepted document windows: VectorCraft's document windows have the normal title bar even when dockable. Open/save/import/export dialogs and preferences/settings windows have the normal title bar. Small (utility) title bars carry the red close button only in practice; R3 disables green and yellow on dialog panes. The policy applies to OS-window-hosted presentations: in-layer docked groups keep their egui-drawn group headers, and sheets and popups have no title bar of their own.
+Owner rules (29 December 2026), with definitions by reference to the owner's complete builds: a **small title bar** is the utility-panel title bar (roughly half height) as on the Paragraph settings panel in the owner's WordCraft complete build; a **normal title bar** is the standard window title bar as on Preferences in the owner's fixed complete DeckCraft build. **Any dockable palette has the small title bar unless expressly stated otherwise** — the owner confirmed on 29 Dec 2026 that this includes VectorCraft's dockable palettes, and expressly excepted document windows: VectorCraft's document windows have the normal title bar even when dockable. Preferences/settings windows have the normal title bar; open/save/import/export title bars are DEFERRED with file dialogs (separate maintainer discussion, owner 29 Dec 2026). The command palette has the small utility title bar (owner decision 29 Dec 2026, DR-10). Small (utility) title bars carry the red close button only (AppKit `.utilityWindow` default — yellow/green absent); normal-title-bar dialog classes (preferences, Find/Replace — owner-confirmed normal class 29 Dec 2026, DR-11) have yellow/green dimmed per R3/BR7. Panel hosting mechanism (owner-confirmed 29 Dec 2026): palette-class panels float and hide on deactivate (NSPanel default `hidesOnDeactivate=true`); dialog-class windows hosted as panels stay visible (`hidesOnDeactivate=false`) and stay above their owner via parent/child ordering, not floating level. The policy applies to OS-window-hosted presentations: in-layer docked groups keep their egui-drawn group headers, and sheets and popups have no title bar of their own.
 
-Classification of dialog classes (coordinator decision on the basis of these rules and common macOS application behaviour; items marked * need owner confirmation):
+Classification of dialog classes (coordinator decision on the basis of these rules and common macOS application behaviour; all formerly starred items resolved by owner decision 29 Dec 2026):
 
 | Dialog class | Title bar | Basis |
 |---|---|---|
 | Dockable/floating palettes (inspectors, tool panels, utility panels: Paragraph, Borders and Shading, Page Setup, Footnote and Endnote, Layers, Properties; VectorCraft dockable panels) | Small | Owner rule + owner confirmation for VectorCraft, 29 Dec 2026 |
 | Document windows (including VectorCraft's floating/dockable document windows) | Normal | Owner rule 29 Dec 2026: express exception — document windows keep the normal title bar even when dockable |
-| Command palette (quick-open/search) | None — frameless palette-level window * | Coordinator decision: common macOS behaviour (Spotlight, Xcode Open Quickly) |
-| Open/Save/Import/Export/Folder as free panels | Normal | Owner rule; macOS convention for NSOpenPanel/NSSavePanel |
+| Command palette (quick-open/search) | Small (utility) | Owner decision 29 Dec 2026 (DR-10): small utility title bar, not frameless; red close only per R3 |
+| Open/Save/Import/Export/Folder as free panels | DEFERRED | File dialogs deferred to the separate maintainer discussion (owner, 29 Dec 2026); interim requirement: native |
 | File dialogs and message boxes as sheets | None — sheets attach to the parent window | Presentation fact (craft-dialogs `lib.rs:17-18`: Save and message boxes show as sheets on macOS) |
 | Preferences/Settings windows | Normal | Owner rule; anchor: DeckCraft complete Preferences |
+| Find/Replace windows | Normal | Owner decision 29 Dec 2026 (DR-11): normal title bar, yellow/green dimmed per R3/BR7 |
 | Settings-class app-modal dialog windows (AniCraft Settings #972, Document Settings #973, FilmCraft Preferences #6182) | Normal | Settings class; AniCraft#972/#973 already use a standard title bar [PR-CLAIM] |
-| Utility-class tool windows (Find/Replace, operation windows such as Bounce Mix) | Small * | Coordinator decision: common macOS utility-window behaviour; check against WordCraft#6864 / SoundCraft#2345 implementations |
+| Utility-class tool windows (operation windows such as Bounce Mix) | Small | Owner-confirmed 29 Dec 2026 (DR-11): common macOS utility-window behaviour; Find/Replace moved to the normal class |
 | System pickers (file/font/color panels) | OS-owned | Not our choice; do not re-wrap working pickers |
 
 ### VectorCraft assessment (E3 evidence, 29 Dec 2026)
@@ -82,12 +84,24 @@ Classification of dialog classes (coordinator decision on the basis of these rul
 VectorCraft's dockable palettes are its dockable panels (E3, PROVEN at local main `a3b022d2ba`), so they take the small title bar when hosted as native OS windows. Cases that need a different implementation or an explicit decision:
 
 1. **Native floats today are not panels.** They are `WindowSpec::tool()` windows — `WindowLevel::Palette`, owned, no taskbar entry, their own egui-drawn title row, and NO caption buttons (craft-libs `ui-contract/src/runtime/windows/spec.rs:180-192`, PROVEN at `918b67e`). A small OS title bar means moving native floats onto the NSPanel utility path (winit#42 `with_panel`, egui#55 `ViewportBuilder::with_panel`, craft-libs#2947 `builder.with_panel` — all PR-CLAIM, currently reachable only via personal-fork pins, a DR-2 fact).
-2. **Double title bar risk.** Current floats draw their own egui title row; adding an OS utility title bar requires choosing one. Recommendation: OS title bar on native floats, egui header retained only for in-layer floats. Needs an owner/maintainer decision.
-3. **A close button appears.** Current floats have no caption buttons; a small title bar brings a red close button (R3 keeps red, disables green/yellow). Whether palettes should be closable from the title bar is a behavior change to confirm.
-4. **Hide-on-deactivate and per-window attachment are not automatic.** egui#55 claims panels are "hidden while app inactive" [PR-CLAIM — S4 must verify on each DR-4 target]; the R4 per-window attachment rule (a palette attached to main window A disappears when switching to main window B) is not OS behavior and needs explicit logic. E9 found no hide-on-deactivate handling anywhere in craft-libs today.
+2. **Double title bar risk — RESOLVED (owner, 29 Dec 2026).** Current floats draw their own egui title row; the owner chose the OS title bar only on native floats — the app-drawn egui row is removed there, and the egui header is retained only for in-layer floats.
+3. **A close button appears — RESOLVED (owner, 29 Dec 2026).** Current floats have no caption buttons; on the small OS title bar the red close button is present and closes the palette (a deliberate behavior change).
+4. **Hide-on-deactivate and per-window attachment are not automatic.** egui#55 claims panels are "hidden while app inactive" [PR-CLAIM — S4 must verify on each DR-4 target; mechanism split owner-confirmed 29 Dec 2026 — palette-class panels keep the NSPanel default, dialog-class panels opt out per R8]; the R4 per-window attachment rule (a palette attached to main window A disappears when switching to main window B) is not OS behavior and needs explicit logic. E9 found no hide-on-deactivate handling anywhere in craft-libs today.
 5. **Popups, flyouts, and in-layer groups are unaffected.** Popups are palette-level frameless transparent windows (`spec.rs:190-192`) and keep no title bar; in-layer docked groups keep egui group headers. **Document windows are the owner's express exception (29 Dec 2026): normal title bar even when dockable** — VectorCraft's floating document windows (E3: session-only, draw only the canvas, `doc_windows.rs:1-13`) keep normal chrome.
 
-Items 2 and 3 need an owner decision; item 1 is the implementation path; items 4-5 are facts and gaps for S4 and W5 planning.
+Items 2 and 3 are resolved by owner decision (29 Dec 2026); item 1 is the implementation path; items 4-5 are facts and gaps for S4 and W5 planning.
+
+### Earmarked for future suite-wide consistency (owner, 29 Dec 2026)
+
+The owner directed (29 Dec 2026) that every case where a choice about utility windows and dialogs is left to the individual applications is earmarked here; the suite will return to these cases in the future to reach consistent behavior across all applications. Until that future discussion, the app-side choice stands:
+
+1. **File-dialog presentation form** — each application chooses sheet, window, or both per code path (DEFERRED; `FILE_DIALOGS_PROPOSAL.md`; interim requirement: file dialogs must be NATIVE).
+2. **Command-palette cardinality** — app-singleton vs per-window follows each application's existing API (R4/DR-3).
+3. **Preferences/settings modality** — modeless vs modal decided case-by-case against each application's codebase (Cancel-button caveat; taxonomy T5 and the modality guidance).
+4. **Find/Replace modality** — same case-by-case rule (taxonomy T4).
+5. **Object classification** — palette vs dialog, modal vs non-modal, dockable vs not stays with each application through the API it already calls (R9/BR9).
+6. **Message-box presentation form** — Save/Unsaved Changes confirmations as sheet vs separate window follow each application's current complete-branch behavior (BR1 reference; gridcraft#4393, pdfcraft#8852, texturecraft#1172, wordcraft#6864); HIG-preferred suite target for the future discussion: document-scoped confirmations as sheets attached to the document window, app-level alerts as app-modal panels.
+7. **Palette state persistence** — query/recents persistence is per-app content policy (CR9).
 
 ## 4. Architecture overview
 
@@ -101,7 +115,7 @@ Items 2 and 3 need an owner decision; item 1 is the implementation path; items 4
 
 ## 5. Platform strategy
 
-- **macOS first.** This design targets macOS; all behavioral requirements R1-R5 are macOS requirements.
+- **macOS first.** This design targets macOS; all behavioral requirements except R6 (web default) and R7 (portability constraint) are macOS requirements.
 - **Wasm/web unchanged (R6).** The web target keeps the current window-in-window behavior; it is the default path wherever no platform-specific path exists. No app-modal guarantee is claimed on web (DR-6, answered by the owner's 29 December message; see the decisions table).
 - **Windows and Linux later (R7).** The presentation API is platform-layered so a backend can be added without touching applications. The owner will not implement these platforms personally; the design must not preclude them. [PROPOSAL]
 - **Fallback.** Where no native path exists on a platform, the in-app layer remains the behavior; fallbacks are recorded per instance in the survey, not assumed.
@@ -114,7 +128,7 @@ Items 2 and 3 need an owner decision; item 1 is the implementation path; items 4
 - **`craft-appkit`** — safe wrappers for the AppKit calls that need `unsafe` (sheet, panel, level, hide-on-deactivate, traffic-light control).
 - **`craft-color-ui`** — adopts the shared presentation policy while preserving color editing and the panel-session behavior; the system panel is not wrapped again.
 - **`craft-ui-patterns`** — Preferences and form dialogs adopt the new presentation API and defaults; no AppKit in dialog bodies.
-- **`craft-dialogs`** — native file and message dialogs only. The scoped changes (Open/Folder sheet opt-in, refuse-while-busy) are specified in `FILE_DIALOGS_PROPOSAL.md`; message boxes are unchanged by that proposal.
+- **`craft-dialogs`** — native file and message dialogs only. The scoped changes (Open/Folder sheet opt-in, refuse-while-busy) are specified in `FILE_DIALOGS_PROPOSAL.md`, which is DEFERRED as of 29 Dec 2026: file dialogs are reserved for a separate maintainer discussion because applications differ (sheets vs windows); message boxes are unchanged by that proposal.
 - **`craft-host`** — changes only if picker policy must cross the `Files` service contract.
 - **egui / winit** — only the primitives proven necessary for native hosting, cross-viewport input routing, focus, accessibility, and OS window behavior (panel, parent, level, collection). Upstream-first under DR-2; a time-boxed shim is the exception, with owner, review/expiry, and upstream-or-discard.
 
@@ -124,23 +138,25 @@ Principle (R5): applications adopt presentation policy at existing call sites; n
 
 ## 8. Decisions requested
 
-DR-3, DR-4, and DR-6 belong to the owner; the rest to the named maintainers, jointly with the owner where stated. Silence is not approval: each decision has a default on no response. This table is identical in the companion document.
+DR-3, DR-4, DR-6, DR-10, and DR-11 belong to the owner; the rest to the named maintainers, jointly with the owner where stated. Silence is not approval: each decision has a default on no response. This table is identical in the companion document.
 
 | DR | Decision owner | Proposal recommendation | Default on no response | Needed by |
 |---|---|---|---|---|
 | DR-1 modality enforcement | craft-libs/egui/winit maintainers jointly with owner | Hybrid: native sheet for document-modal plus cross-viewport gate for app-modal, subject to S1 | G1 does not close and no library modality PR proceeds; existing app behavior remains unchanged | G1 |
 | DR-2 upstream policy | egui/winit/craft-libs maintainers, owner for fork exception | Upstream-first; time-boxed shim with owner, review/expiry, upstream-or-discard | W1 is blocked; no new fork divergence is created | G1/W1 |
-| DR-3 palette cardinality/scope | OWNER with maintainer advice | Per-role hybrid: app-singleton command palette and per-document document tools; scope question ANSWERED by owner 29 Dec 2026 (own layer atop all main windows, per-window attachment — R4); cardinality still open | Palette ADR and pilot are blocked; existing palette behavior remains unchanged | G1/palette pilot |
+| DR-3 palette cardinality/scope | OWNER with maintainer advice | ANSWERED by owner 29 Dec 2026: scope — own layer atop all main windows with per-window attachment (R4); cardinality — the app chooses via its existing API, libraries support both app-singleton and per-window (per-role hybrid remains guidance, not a mandate) | Palette ADR and pilot are blocked; existing palette behavior remains unchanged | G1/palette pilot |
 | DR-4 target macOS matrix | OWNER | Owner supplies versions, Spaces, Stage Manager, full-screen, multi-monitor, and app-modal scope | G0 cannot exit (E5 missing) and S4 has no target matrix to test against | G0 |
 | DR-5 accessibility | Maintainers jointly with owner | Hard requirement: AX tree, control API, and VoiceOver pilot QA for every presentation | G1 does not close, no app-side implementation is deleted, and G3 cannot sign off | G1/G3 |
 | DR-6 web/Wasm behavior | OWNER | Answered by the owner's 29 Dec message (R6): web keeps the current window-in-window behavior as the default path; no app-modal guarantee is claimed there | No app-modal guarantee is claimed on web and the modality ADR remains open; the native macOS pilot does not decide policy | G1 |
 | DR-7 escape hatch | craft-libs maintainers with app maintainers/owner for exceptions | Declared feature-gated module with path, approvers, expiry/review, survey row, justification, removal plan | G1 does not close for W2, no new escape hatches are sanctioned, existing app-specific code is frozen against additions, and W4 is blocked | G1/W2/W4 |
 | DR-8 docking-module extension vs new crate | craft-libs/VectorCraft maintainers with owner consulted | Extend the existing `ui-panels/src/docking/` module if E3/E9/S2 shows it fits VectorCraft; otherwise a new crate; app-copy deprecation only after W5 with signoff/owner consultation | W2 palette work and W5 migration are blocked; app implementations remain untouched | G2/W2 |
-| DR-9 residual hide logic | Maintainers jointly with owner | Empirical baseline first; explicit logic only for confirmed H1-H3 residuals | No explicit hide logic is added beyond the empirically tested baseline, and the palette pilot cannot claim hide-on-deactivate parity | G2/S4 |
+| DR-9 residual hide logic | Maintainers jointly with owner | Empirical baseline first; explicit logic only for confirmed HY1-HY3 residuals | No explicit hide logic is added beyond the empirically tested baseline, and the palette pilot cannot claim hide-on-deactivate parity | G2/S4 |
+| DR-10 command-palette chrome | OWNER | ANSWERED by owner 29 Dec 2026: small utility title bar (red close only per R3), not frameless | Existing palette behavior remains unchanged | G1/palette pilot |
+| DR-11 utility-class title bars and Find/Replace class | OWNER | ANSWERED by owner 29 Dec 2026: utility-class tool/operation windows keep the small title bar; Find/Replace belongs to the normal-title-bar class (yellow/green dimmed per R3/BR7) | Existing behavior remains unchanged | G1 |
 
 ## 9. Validation approach
 
-Work proceeds through gates G0 (cited survey), G1 (decisions/ADRs), G2 (spikes S1-S4 with falsification criteria), G3 (pilot assessment), then waves W1-W5. No library modality PR before G1; no production pilot before G2; no app-side platform-code deletion before G3 plus that instance's green parity row and E11 manual QA. Spike branches, once authorized, are non-production `spike/<id>-<topic>` branches, upstreamed or discarded. The gate, wave, spike, and parity tables are canonical shared sections, reproduced identically in the companion document (Appendices A.4-A.6 there; A.4-A.6 here).
+Work proceeds through gates G0 (cited survey), G1 (decisions/ADRs), G2 (spikes S1-S4 with falsification criteria), G3 (pilot assessment), then waves W1-W5. No library modality PR before G1; no production pilot before G2; no app-side platform-code deletion before G3 plus that instance's green parity row and E11 manual QA. Spike branches, once authorized, are non-production `spike/<id>-<topic>` branches, upstreamed or discarded. The gate, wave, and parity tables are canonical shared sections, reproduced identically in the companion document (Appendices A.5-A.6 in both files; A.4 is the evidence table); the spike charters S1-S4 live in the companion document's 'Spike charters S1-S4' section.
 
 ## Appendix A — canonical shared sections
 
@@ -152,7 +168,7 @@ These sections are shared with `NATIVE_DIALOGS_DISCUSSION.md` and must remain id
 
 | Crate or repository | Existing boundary or role | Proposed implementation work | Planning effort |
 |---|---|---|---|
-| `craft-dialogs` | Native file/message queue and macOS panels/sheets (`crates/dialogs/src/lib.rs:3-20`) | Add the sheet choice, per-request presentation policy, and busy refusal in `FILE_DIALOGS_PROPOSAL.md`; do not move general egui dialog bodies here | Medium |
+| `craft-dialogs` | Native file/message queue and macOS panels/sheets (`crates/dialogs/src/lib.rs:3-20`) | Add the sheet choice, per-request presentation policy, and busy refusal in `FILE_DIALOGS_PROPOSAL.md` — DEFERRED 29 Dec 2026 (file dialogs reserved for a separate maintainer discussion); do not move general egui dialog bodies here | Medium |
 | `craft-host` | Defines the `Files` service contract; `craft-dialogs` implements it and depends on `craft-host` (`crates/host/src/files.rs:1-8`, `crates/dialogs/src/service.rs:1334`, `crates/dialogs/Cargo.toml:17-23`) | Change only if picker policy must cross the service contract; no AppKit here and no reverse dependency on `craft-dialogs` | Small |
 | `craft-appkit` | Safe wrappers for AppKit calls that need `unsafe` (`crates/appkit/src/lib.rs:1-10`) | Add safe sheet, panel, level, hide, and traffic-light wrappers where safe crates cannot call AppKit directly | Medium |
 | `craft-window` | Window policy and macOS integration; already has a system color panel (`crates/window/src/color_panel.rs:1-143`, `crates/window/Cargo.toml:16`) | Own native window policy, parent/level/collection behavior, traffic-light policy for dialog panes, and system-panel integration; extend the existing color panel rather than duplicate it | Large |
@@ -197,7 +213,7 @@ E1-E6 are the six G0 deliverables; E7-E12 close the remaining load-bearing gaps.
 | E4 | Command-palette inventory: host, cardinality, activation, level, re-show target | App maintainers with survey coordinator | G0/DR-3; missing blocks palette pilot |
 | E5 | Target macOS/version/environment matrix and app-modal scope | Owner, DR-4 | G0; missing blocks G0 and leaves S4 without targets |
 | E6 | AccessKit/AX tree and control-API status per presentation class | craft-libs/accessibility maintainers with survey coordinator | G0/DR-5; missing blocks accessibility signoff |
-| E7 | Actual APIs/compile status for craft-libs #2658/#2947/#6032/#4447/#3186 and egui/winit PRs | Library maintainers with survey coordinator | G0/G2; unsupported claims stay PR-CLAIM |
+| E7 | Actual APIs/compile status for craft-libs #2658/#2947/#6032/#4447/#3186/#5805/#4096/#4097/#4528/#4183 and egui/winit PRs | Library maintainers with survey coordinator | G0/G2; unsupported claims stay PR-CLAIM |
 | E8 | Current `FrameInput`/input-routing facts for app-modal gating | egui/winit maintainers with survey coordinator | G0/S1; plan-cited names are not evidence |
 | E9 | Existing `ui-panels` docking coverage and gaps, appkit/window facts, and the VectorCraft extension boundary | craft-libs/VectorCraft maintainers with survey coordinator | G0/DR-8; missing blocks W2 palette work |
 | E10 | Pure current-main FilmCraft/PDFCraft citations separate from complete-build deltas | Respective app maintainers with survey coordinator | G0; complete-build evidence cannot substitute |
@@ -213,7 +229,7 @@ Identical in the companion document.
 | Gate | Entry and exit criteria | Blocking rule |
 |---|---|---|
 | G0: cited survey | E1-E6 complete; no load-bearing unknown remains | Missing item blocks G0 and dependent ADR/spike |
-| G1: ADRs | DR-1 through DR-9 answered or defaults applied; ADRs cover host/toolkit, modality, level/ordering/collection, lifecycle, palette state, accessibility, escape hatch | No library PR or app deletion without required decisions |
+| G1: ADRs | DR-1 through DR-11 answered or defaults applied; ADRs cover host/toolkit, modality, level/ordering/collection, lifecycle, palette state, accessibility, escape hatch | No library PR or app deletion without required decisions |
 | G2: spikes | S1-S4 written go/no-go, falsification evidence, ADR amendments, PR revalidation; branches upstreamed or discarded | Failed spike blocks dependent choice, not silent divergence |
 | G3: pilot assessment | W3 covers one document-modal sheet, one app-modal dialog, one floating palette; baseline, green parity, accessibility, manual QA | No app-code deletion before G3; failed assessment rolls back pilot only |
 
@@ -226,7 +242,7 @@ Identical in the companion document.
 | W4: app migrations | G3 green and W2 exit. Order: TextureCraft, DeckCraft, WordCraft, GridCraft/SoundCraft, FilmCraft/PDFCraft, AniCraft/launcher, then PhotoCraft/VectorCraft specifications | Each instance has its own green parity row and QA before deletion | Per-app flag/old path; pilot success never authorizes deletion elsewhere |
 | W5: VectorCraft full palette migration | S2 go, W2 module, DR-8 decision | All floating/docked behavior, persistence, accessibility, QA rows green | App implementation kept behind flag indefinitely; deprecation needs maintainer signoff and owner consultation |
 
-W2's "zero required app changes" applies only to introducing the shared backend behind the old API; W4/W5 still perform the call-site migrations, and no app-side platform-code deletion occurs before G3 plus that instance's green parity row and E11 QA.
+W2's "zero required app changes" applies only to introducing the shared backend behind the old API; W4/W5 still perform the call-site migrations, and no app-side platform-code deletion occurs before G3 plus that instance's green parity row and E11 QA. Owner clarification 29 Dec 2026 (R9): the libraries must be able to default to old behavior, but when an application uses a library command (palette, file dialog, settings window, any dialog) and a native implementation path exists, the result is native automatically — app changes are confined to the API used and must be minimal, if any.
 
 ### A.6 Parity matrix P1-P11
 
@@ -234,16 +250,17 @@ G3 entry requires before/after screenshots, event logs, accessibility-tree snaps
 
 | ID | Required check | Automation status | Proposed evidence |
 |---|---|---|---|
-| P1 | Palette MUST NOT be visible when the app is in the background, EXCEPT open/save dialogs and preferences, which remain visible (owner policy 29 Dec 2026, R8). | Mixed | Automated window/AX visibility query after G0 harness approval; manual visual check for deactivate, Spaces, Stage Manager, and full-screen. |
+| P1 | PALETTES MUST NOT be visible when the app is in the background; DIALOGS and preference/settings windows REMAIN visible (owner corrections 29 Dec 2026: a palette disappears, a dialog does not; file dialogs DEFERRED). | Mixed | Automated window/AX visibility query after G0 harness approval; manual visual check for deactivate, Spaces, Stage Manager, and full-screen. |
 | P2 | Input MUST NOT reach other windows during app-modal presentation. | Mixed | Automatable event-log input attempts via the G0-selected harness; manual menu, shortcut, and Cmd-Tab scope checks. |
 | P3 | Focus MUST NOT be stolen on show, deactivate, or re-show. | Mixed | Automatable focused-element/event-log assertions after G0 harness approval; manual keyboard and VoiceOver checks. |
 | P4 | Spaces and Stage Manager behavior matches the DR-4 policy. | Manual | Recorded manual charter per DR-4 version plus screenshots and window/AX snapshots; no unreliable automation coverage is claimed. |
 | P5 | Multi-monitor positioning and re-show target are correct. | Mixed | Automated geometry/window query after G0 harness approval; manual drag between displays and re-show check. |
-| P6 | State persists across relaunch. | Mixed | Automatable launch/set-state/quit/relaunch assertion after G0 harness approval; manual relaunch QA. |
+| P6 | App-content state (query/recents per CR9, dock workspace) persists across relaunch; palette/dialog window visibility is NOT restored (BR10/P9). | Mixed | Automatable launch/set-state/quit/relaunch assertion after G0 harness approval; manual relaunch QA. |
 | P7 | App-modal scope covers menus, shortcuts, and Cmd-Tab as decided in DR-1/DR-4. | Mixed | Automated shortcut/event attempts where possible; Cmd-Tab and system-menu behavior require explicit manual/OS-level verification. |
 | P8 | Sheet and app-modal interaction is correct. | Mixed | Automated attached-sheet/event sequence where possible; manual overlapping presentation and dismissal test. |
-| P9 | Quit-while-open restoration follows policy. | Mixed | Automatable relaunch state assertion after G0 harness approval; manual restoration UX check. |
+| P9 | Quit-while-open: nothing is restored on relaunch — quit closes all palettes/dialogs and only today's unsaved-changes prompts apply (owner decision 29 Dec 2026). | Mixed | Automatable relaunch state assertion after G0 harness approval; manual restoration UX check. |
 | P10 | Accessibility snapshot exposes the expected role, label, default action, and control path. | Mixed | Automatable AccessKit/AX snapshot and control-API test after G0 harness approval; manual VoiceOver pilot QA remains required. |
 | P11 | Keyboard, IME, dismissal, and focus return match baseline. | Mixed | Automatable key/event tests where stable after G0 harness approval; manual IME, dismissal, focus-return, and VoiceOver verification. |
+| P12 | Palette visibility and input during app-modal and window-modal presentation match BR6 ordering. | Mixed | Automatable input-drop assertion after G0 harness approval; manual QA. |
 
 The W3 pilot covers at least one document-modal sheet, one app-modal dialog, and one floating palette. Baseline capture is a G3 entry criterion.

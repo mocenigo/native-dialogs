@@ -4,6 +4,8 @@
 
 Historical snapshot: every file:line citation and app-usage claim in this proposal refers to `1b34eba`, not current main. Revalidate them at G0. Live PR states named below were checked on 29 December 2026.
 
+**Status (owner, 29 December 2026): DEFERRED.** File dialogs are treated separately from the native-dialogs presentation work: some applications use sheets and others use windows, and the owner does not want file dialogs touched at the moment. This proposal is reserved for a further discussion with the maintainers; nothing here authorizes changes now. **Interim requirement (owner, 29 Dec 2026):** until the ArtCraft project decides suite-wide behavior, each application chooses whether a file dialog is a sheet, a window, or both options for different parts of its code — the only suite-wide requirement is that file dialogs are NATIVE (not in-app egui layers).
+
 Scope: `craft-dialogs` is an existing crate, not a new one. The changes proposed here concern its **file dialogs** (Open, Save, Folder — the import/export-style pickers). Message boxes stay in the crate's queue but are outside these changes; a message variant of `try_ask` would be a separate follow-up. This proposal does not replace the shared `craft-ui-panels` dialog host, provide app-modal windows, or migrate VectorCraft palettes. The crate ownership and per-app effort matrices are in `NATIVE_DIALOGS_DISCUSSION.md` and `dialog-native-api-plan-v5.md`.
 
 ## Problem
