@@ -269,6 +269,8 @@ This plan operationalizes the reuse assessment above (merge library PR + re-pin 
 
 **Reviewer checklist (for the thorough review of this plan):** (a) is the must-survive list complete for each PR — content, policy, tests, crash-fix residuals (cross-cutting finding 5)? (b) does the named unblocker actually provide the mechanism — verify against the library PR diff, not the claim (PR-CLAIM discipline)? (c) is default behavior preserved for unmodified apps (R9) and on platforms without a native path (R6)? (d) is any test skipped or weakened anywhere in the limited patch (never allowed, rule 7)? (e) are the entanglements respected — #7659 contains #7369, #7659↔#6865 share a color guard, #2947/egui#55 pin personal forks (DR-2), #2190 needs #5805 (finding 3)? (f) for deferred rows, is the file-dialog/message-box boundary respected (owner-confirmed narrowing)? (g) does each closure wait for its parity row plus E11 manual QA (G3 rule)?
 
+Library implementation sequencing (workstreams W1–W8, publishing gates, current status) lives in the plan document's section 10, "Implementation plan — phase 1".
+
 ## Current-state host census
 
 Condensed from the 28-29 December drafts; citations name their revision. Revalidated during this G0 pass (29 Dec): the craft-dialogs row, the shared-library rows below, and the application rows marked PROVEN/MATCH; remaining gaps are named inline.
